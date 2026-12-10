@@ -91,12 +91,38 @@ def _rows_for(meta: dict, companies: dict, tf: str, market: dict = None) -> list
     return rows
 
 
+def _plain_charts(meta: dict, tf: str, market: dict, skip: set) -> list:
+    """Candles + EMAs + volume for every stock without a pattern (those with one are already in the frames)."""
+    market = market or {}
+    n_bars = WEEKLY_BARS if tf == "weekly" else DAILY_BARS
+    out = []
+    for sym, m in meta.items():
+        if sym in skip:
+            continue
+        df = m.get("df")
+        if df is None or not len(df):
+            continue
+        try:
+            src = to_weekly(df) if tf == "weekly" else df
+            candles, ema50, ema200, vol, hi52 = _overlays(src, n_bars, tf)
+        except Exception:
+            continue
+        if len(candles) < 6:
+            continue
+        mkt = market.get(sym, "IN")
+        out.append({"symbol": sym, "mkt": mkt, "cur": "$" if mkt in ("US", "US2") else "₹", "last": candles[-1][4],
+                    "hi52": hi52, "candles": candles, "ema50": ema50, "ema200": ema200, "vol": vol})
+    return out
+
+
 def build_data(meta: dict, companies: dict, out_json: str,
                timeframes=("weekly", "daily"), market: dict = None) -> dict:
     data = {"generated": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
             "universe": len(meta), "frames": {}}
     for tf in timeframes:
         data["frames"][tf] = _rows_for(meta, companies, tf, market=market)
+    # a chart for every scanned stock (not only those with a pattern), for the company pages
+    data["charts"] = {tf: _plain_charts(meta, tf, market, {r["symbol"] for r in data["frames"][tf]}) for tf in timeframes}
     os.makedirs(os.path.dirname(out_json) or ".", exist_ok=True)
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(data, f, separators=(",", ":"))

@@ -279,7 +279,7 @@ function rgMoves(key, rows) {
   const box = (q, title, rev) => {
     const l = live.filter(r => r.q === q).sort((a, b) => rev ? a.sc - b.sc : b.sc - a.sc);
     return card(`${title} <span class="muted small">(${l.length})</span>`, l.length ? `<table><tbody>${l.slice(0, 8).map(r => `<tr class="click" style="cursor:pointer" data-pin="${esc(r.s)}">
-      <td><b>${esc(r.s)}</b><div class="tiny muted">${esc(r.n)}</div></td><td class="small muted">from ${label(r.pq)}</td><td class="r num ${sign(r.sc)}">${num(r.sc)}</td></tr>`).join("")}</tbody></table>`
+      <td><b>${esc(r.s)}</b>${key !== "etf" ? ` <a class="tiny" href="#/co/${key === "in" ? "IN" : "US"}/${encodeURIComponent(r.s)}" onclick="event.stopPropagation()" title="Company page">↗</a>` : ""}<div class="tiny muted">${esc(r.n)}</div></td><td class="small muted">from ${label(r.pq)}</td><td class="r num ${sign(r.sc)}">${num(r.sc)}</td></tr>`).join("")}</tbody></table>`
       : `<div class="small muted">None this week</div>`);
   };
   const el = $("#rg-moves");
@@ -311,7 +311,7 @@ function rgTable(key, rows) {
     <div class="small" style="margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap"><input id="rg-q" placeholder="Filter symbol or name" value="${esc(S.q)}" style="width:200px">
       <select id="rg-quad"><option value="">All quadrants</option>${["LEAD", "IMPR", "WEAK", "LAG"].map(x => `<option value="${x}" ${S.quad === x ? "selected" : ""}>${label(x)}</option>`).join("")}</select></div>
     <div class="tablewrap"><table><thead><tr>${th("s", "Name", false)}<th>${key === "etf" ? "Group" : "Sector"}</th><th>Quadrant</th><th>Last week</th>${th("sc", "Score")}${th("x", "RSR")}${th("y", "RSM")}${th("r1m", "1M %")}${th("r1y", "1Y %")}${th("z", key === "in" ? "Traded, Rs cr/day" : key === "us" ? "R3000 weight %" : "Traded, US$ m/day")}</tr></thead><tbody>
-    ${list.slice(0, S.limit).map(r => `<tr class="click" style="cursor:pointer${r.c ? "" : ";opacity:.6"}" data-pin="${esc(r.s)}"><td><b>${esc(r.s)}</b><div class="tiny muted">${esc(r.n)}${r.b && r.b !== "EQ" ? " · " + esc(r.b) : ""}</div></td>
+    ${list.slice(0, S.limit).map(r => `<tr class="click" style="cursor:pointer${r.c ? "" : ";opacity:.6"}" data-pin="${esc(r.s)}"><td><b>${esc(r.s)}</b>${key !== "etf" ? ` <a class="tiny" href="#/co/${key === "in" ? "IN" : "US"}/${encodeURIComponent(r.s)}" onclick="event.stopPropagation()" title="Company page">↗</a>` : ""}<div class="tiny muted">${esc(r.n)}${r.b && r.b !== "EQ" ? " · " + esc(r.b) : ""}</div></td>
       <td class="small">${esc(r.g)}</td><td>${pill(r.q)}</td><td>${r.pq ? pill(r.pq) : "—"}</td><td class="r num ${sign(r.sc)}">${num(r.sc)}</td><td class="r num">${num(r.x)}</td><td class="r num">${num(r.y)}</td>
       <td class="r num ${sign(r.r1m)}">${num(r.r1m, 1)}</td><td class="r num ${sign(r.r1y)}">${num(r.r1y, 1)}</td><td class="r num">${num(r.z, 2)}</td></tr>`).join("")}
     </tbody></table></div>

@@ -6,14 +6,14 @@
 
 // ------------------------------------------------------------------ router
 const ROUTES = { "scans": scansPage, "etf-scan": etfScanPage, "etf": etfPage, "rotation-in": rotationInPage, "rotation-us": rotationUsPage,
-  "screener-in": () => screenerPage("in"), "screener-us": () => screenerPage("us") };
+  "screener-in": () => screenerPage("in"), "screener-us": () => screenerPage("us"), "co": (m, s) => companyPage(m, s) };
 let META = {};
 async function route() {
-  const [page, arg] = (location.hash.replace(/^#\/?/, "") || "scans").split("/");
+  const [page, ...args] = (location.hash.replace(/^#\/?/, "") || "scans").split("/");
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.p === page || (page === "etf" && a.dataset.p === "etf-scan")));
   disposeCharts(); closeModal(); closeDrawer(); scanObs.disconnect(); moreObs.disconnect();
   view.innerHTML = `<div class="loading">Loading…</div>`;
-  try { await (ROUTES[page] || scansPage)(decodeURIComponent(arg || "")); }
+  try { await (ROUTES[page] || scansPage)(...args.map(a => decodeURIComponent(a || ""))); }
   catch (e) { view.innerHTML = `<div class="note warn">This page could not load: ${esc(e.message || e)}</div>`; }
   window.scrollTo(0, 0);
 }
@@ -165,6 +165,7 @@ async function openScan(r, tf) {
   const s = $("#sheet");
   s.innerHTML = `<button class="btn close" onclick="closeModal()">✕ close</button><h2>${esc(r.s)} <span class="co">${esc(r.n || "")}</span></h2>
     <div class="px">${esc(r.cur || "₹")}${r.last} · ${tf} · confidence ${r.conf.toFixed(2)}${r.hi52 ? ` · 52w high ${esc(r.cur || "₹")}${r.hi52}` : ""}</div>
+    <a class="btn small" href="#/co/${r.m === "IN" ? "IN" : "US"}/${encodeURIComponent(r.s)}" style="margin:8px 0;display:inline-block">Open company page: fundamentals, rotation, peers →</a>
     <canvas class="cv"></canvas><ul class="plist" id="plist"></ul>`;
   $("#modal").classList.add("on");
   const ch = await chartFile(tf, r.f).catch(() => null);
@@ -178,4 +179,5 @@ window.addEventListener("resize", debounce(() => document.querySelectorAll(".pca
   if (!c._ch) return; const b = c.getBoundingClientRect(); if (b.bottom > 0 && b.top < innerHeight) drawCandles(c.querySelector("canvas"), c._row, c._ch);
 }), 200));
 
+wireSearch();
 route();

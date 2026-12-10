@@ -1,0 +1,182 @@
+/* One page per company: fundamentals (screener), technicals (rotation position, chart patterns, interactive chart)
+   and industry peers, so nobody has to switch between tabs. #/co/IN/RELIANCE, #/co/US/AAPL */
+"use strict";
+
+const CO_KEY = { IN: "in", US: "us" };
+async function companyPage(mkt, sym) {
+  mkt = (mkt || "IN").toUpperCase(); sym = (sym || "").toUpperCase();
+  const k = CO_KEY[mkt] || "in";
+  const fid = `${mkt}_${sym.replace(/[^A-Za-z0-9]+/g, "-")}`;
+  const [T, co, idx] = await Promise.all([
+    getJSON(`data/screener/${k}.json`).catch(() => null),
+    getJSON(`data/co/${fid}.json`).catch(() => null),
+    getJSON("data/index.json").catch(() => null),
+    loadECharts().catch(() => null)]);
+  const ix = T ? Object.fromEntries(T.cols.map((c, i) => [c, i])) : {};
+  const row = T ? T.rows.find(r => String(r[0]).toUpperCase() === sym) : null;
+  const v = c => (row && ix[c] != null ? row[ix[c]] : null);
+  const meta = idx && idx.rows.find(r => r[2] === mkt && r[0] === sym);
+  if (!row && !co && !meta) { view.innerHTML = `<div class="note warn">No company ${esc(sym)} in the ${mkt === "IN" ? "India" : "US"} data.</div>`; return; }
+  const ok = x => x != null && x !== "" && !(typeof x === "string" && x.startsWith("n/a"));
+  const name = (ok(v("Name")) ? v("Name") : (meta && meta[1])) || sym;
+  const tags = ["Sector", "Industry", "Sub-industry"].map(c => [c, ok(v(c)) ? v(c) : (c === "Sector" && meta ? meta[3] : "")]).filter(x => x[1]);
+  const naSpan = x => `<span class="na" title="${esc(String(x).replace(/^n\/a:\s*/, ""))}">n/a</span>`;
+  const show = (c) => { const x = v(c); if (x == null || x === "") return `<span class="muted">—</span>`;
+    if (typeof x === "string" && x.startsWith("n/a")) return naSpan(x);
+    if (typeof x !== "number") return esc(x);
+    return SC_MONEY[k](c) ? scMoney(k, x) : Number(x).toLocaleString("en-IN", { maximumFractionDigits: 2 }); };
+  const rr = co && co.rrg, sc = (co && co.scans) || {};
+  const brk = (sc.weekly ? sc.weekly.brk : 0) + (sc.daily ? sc.daily.brk : 0);
+  const flags = ["ROCE", "ROE", "OPM", "Sales", "Profit"].filter(m => v(`${m} Improving`) === "YES");
+  if (mkt === "IN" && v("FII Up QoQ") === "YES") flags.push("FII (QoQ)");
+  if (mkt === "US" && v("Inst Improving") === "YES") flags.push("Institutions");
+  const own = mkt === "IN" ? [["Promoter %", "Promoter"], ["FII Chg QoQ", "FII Δ QoQ"], ["DII Chg QoQ", "DII Δ QoQ"]] : [["Inst Own %", "Institutions"], ["Inst Chg QoQ", "Inst Δ QoQ"]];
+  const tv = (mkt === "IN" ? "NSE:" : "") + sym.replace(/-/g, ".");
+
+  view.innerHTML = `
+  <div class="co-head">
+    <div><h1 class="co-name">${esc(name)}</h1>
+      <div class="small muted">${esc(sym)} · ${mkt === "IN" ? "NSE" : "US"}${ok(v("Results Basis")) ? " · " + esc(v("Results Basis")) + " results" : ""}${ok(v("Latest Quarter")) ? " · latest quarter " + esc(v("Latest Quarter")) : ""}${ok(v("Latest FY")) ? " · FY " + esc(v("Latest FY")) : ""}</div>
+      <div class="tags">${tags.map(([c, t]) => `<a class="tag" data-ind="${esc(c)}" data-val="${esc(t)}" title="All companies in this ${c.toLowerCase()}">${esc(t)}</a>`).join('<span class="muted">›</span>')}</div></div>
+    <div class="co-badges">
+      ${rr ? `<div class="badge">Rotation ${pill(rr.q)} <span class="num ${sign(rr.sc)}">${num(rr.sc)}</span></div>` : ""}
+      ${brk ? `<div class="badge hot">▲ ${brk} breakout${brk > 1 ? "s" : ""}</div>` : ""}
+      ${row ? `<div class="badge">Improve score <b>${esc(v("Improve Score") ?? "—")}</b>/${mkt === "IN" ? 7 : 6}</div>` : ""}
+      ${flags.length ? `<div class="badge ok">↑ ${flags.join(" · ")}</div>` : ""}
+    </div>
+  </div>
+  ${row ? `<div class="grid kpis">${[["Market Cap (Cr)", "Market cap (₹ cr)"], ["Market Cap", "Market cap"], ["Price", "Price"], ["P/E", "P/E"], ["P/B", "P/B"], ["ROE %", "ROE %"], ["ROCE %", "ROCE %"],
+      ["D/E", "Debt / equity"], ["OPM %", "Op. margin %"], ...own].filter(([c]) => ix[c] != null).map(([c, t]) => `<div class="kpi"><div class="tiny muted">${t}</div><div class="mid num">${show(c)}</div></div>`).join("")}</div>`
+    : `<div class="note">No fundamentals for ${esc(sym)} in the screener (fund, recent listing or outside its list).</div>`}
+
+  <div class="section-title">Technicals</div>
+  <div class="grid g2">
+    ${card("Relative rotation" + (rr ? ` · ${pill(rr.q)}` : ""), rr ? chartBox("co-rrg") + `<div class="small muted" style="margin-top:6px">RSR ${num(rr.x)} · RSM ${num(rr.y)} · 1 month ${pctP(rr.r1m, 1)} · 1 year ${pctP(rr.r1y, 1)} · tail = last 6 weeks${rr.pq && rr.pq !== rr.q ? ` · was ${pill(rr.pq)} last week` : ""}. Grey dots: others in its industry.</div>` : `<div class="muted small">Not in the rotation table (no 6 months of prices, or a fund).</div>`,
+      rr && idx && idx.rrg[mkt] ? `Against the ${esc(idx.rrg[mkt].bench)}, weekly close ${esc(idx.rrg[mkt].as_of)}` : "")}
+    ${card("Price chart", (co && (co.chart || co.scans)) ? `<div class="seg" id="co-tf">${["daily", "weekly"].filter(tf => (co.scans && co.scans[tf]) || (co.chart && co.chart[tf])).map(tf => `<button data-tf="${tf}">${tf === "daily" ? "Daily" : "Weekly"}</button>`).join("")}</div>
+      <canvas class="cv co-main" style="margin-top:8px"></canvas>` : `<div class="muted small">No price history in the scanner for ${esc(sym)} (it covers ${mkt === "IN" ? "the Nifty 750 and recent IPOs" : "the Russell 3000"}).</div>`,
+      `Candles with the 50 / 200 EMA and volume · <a href="https://www.tradingview.com/chart/?symbol=${encodeURIComponent(tv)}" target="_blank" rel="noopener">open on TradingView ↗</a>`)}
+  </div>
+  ${["weekly", "daily"].filter(tf => sc[tf]).map(tf => card(`${tf === "weekly" ? "Weekly" : "Daily"} pattern${sc[tf].p.length > 1 ? "s" : ""}: ${sc[tf].brk} breakout${sc[tf].brk === 1 ? "" : "s"}`,
+    `<div class="chips">${sc[tf].p.map(p => `<span class="chip${p[1] ? " brk" : ""}">${p[1] ? "▲ " : ""}${esc(p[0])}</span>`).join("")}</div><canvas class="cv co-cv" data-tf="${tf}"></canvas><ul class="plist" data-plist="${tf}"></ul>`,
+    `confidence ${sc[tf].conf.toFixed(2)}${sc[tf].level ? ` · breakout level ${sc[tf].level}` : ""}${sc[tf].hi52 ? ` · 52-week high ${sc[tf].hi52}` : ""}`, "co-pat")).join("")}
+
+  ${row ? `<div class="section-title">Fundamentals</div>
+  <div class="grid g2">
+    ${card("Six years", `<div class="tablewrap"><table><thead><tr><th></th>${["FY0", "FY-1", "FY-2", "FY-3", "FY-4", "FY-5"].map(h => `<th class="r">${h}</th>`).join("")}<th>Trend</th></tr></thead><tbody>
+      ${["ROCE", "ROE", "OPM", "Sales", "Profit"].map(m => `<tr><td><b>${m}</b></td>${[0, 1, 2, 3, 4, 5].map(i => `<td class="r num">${show(`${m} FY${i ? "-" + i : "0"}`)}</td>`).join("")}
+        <td class="small">${esc(ok(v(m + " Trend")) ? v(m + " Trend") : "")} ${v(m + " Improving") === "YES" ? '<span class="yes">✓</span>' : ""}</td></tr>`).join("")}</tbody></table></div>`,
+      `${mkt === "IN" ? "₹ crore; ROCE / ROE / OPM in %" : "US$; ROCE / ROE / OPM in %"} · newest year first · ✓ = improving`)}
+    ${card("Growth", `<table><tbody>
+      ${[["Latest quarter revenue", mkt === "IN" ? "Latest Rev (Cr)" : "Latest Rev"], ["Revenue vs previous quarter %", "Rev Growth QoQ %"], ["Revenue vs a year earlier %", "Rev Growth YoY %"],
+         ["Latest quarter profit", mkt === "IN" ? "Latest Profit (Cr)" : "Latest Profit"], ["Profit vs previous quarter %", "Profit Growth QoQ %"], ["Profit vs a year earlier %", "Profit Growth YoY %"]]
+        .map(([t, c]) => `<tr><td class="muted">${t}</td><td class="r num">${show(c)}</td></tr>`).join("")}
+      </tbody></table>
+      <table style="margin-top:10px"><thead><tr><th>Compounded</th><th class="r">10 years</th><th class="r">5 years</th><th class="r">3 years</th><th class="r">TTM</th></tr></thead><tbody>
+      ${["Sales", "Profit"].map(m => `<tr><td><b>${m}</b></td>${["10Y", "5Y", "3Y", "TTM"].map(p => `<td class="r num">${show(`${m} CAGR ${p} %`)}</td>`).join("")}</tr>`).join("")}</tbody></table>`)}
+  </div>
+  <div class="section-title" id="peers-title">Industry peers</div><div class="box tablewrap" id="peers"></div>
+  <details class="box" style="margin-top:14px"><summary class="small muted" style="cursor:pointer">Every field from the sheet</summary>
+    <table style="margin-top:8px"><tbody>${T.cols.map(c => `<tr><td class="muted">${esc(c)}</td><td class="wrap">${show(c)}</td></tr>`).join("")}</tbody></table></details>` : ""}`;
+
+  document.querySelectorAll(".tag[data-ind]").forEach(a => a.onclick = () => {
+    const S = scState(k); S.ind = { level: a.dataset.ind, value: a.dataset.val }; S.preset = ""; S.view = "overview"; location.hash = `#/screener-${k}`; });
+
+  // main price chart: daily / weekly
+  const mainCv = document.querySelector(".co-main");
+  if (mainCv) {
+    const pick = async tf => {
+      document.querySelectorAll("#co-tf button").forEach(b => b.classList.toggle("on", b.dataset.tf === tf));
+      const r = (co.scans && co.scans[tf]) || co.chart[tf];
+      const ch = await chartFile(tf, r.f).catch(() => null);
+      if (ch) drawCandles(mainCv, { level: co.scans && co.scans[tf] ? r.level : null, hi52: r.hi52 }, ch);
+    };
+    document.querySelectorAll("#co-tf button").forEach(b => b.onclick = () => pick(b.dataset.tf));
+    const first = document.querySelector("#co-tf button"); if (first) pick(first.dataset.tf);
+  }
+  // pattern charts (the same drawing as the scan page)
+  document.querySelectorAll(".co-cv").forEach(async cv => {
+    const tf = cv.dataset.tf, r = sc[tf];
+    const ch = await chartFile(tf, r.f).catch(() => null); if (!ch) return;
+    drawCandles(cv, r, ch);
+    const det = Object.fromEntries(ch.d || []);
+    document.querySelector(`[data-plist="${tf}"]`).innerHTML = r.p.map(p => `<li><span class="pn">${p[1] ? "▲ " : ""}${esc(p[0])}</span> <span class="conf">(${p[2].toFixed(2)})</span><br><span class="muted small">${esc(det[p[0]] || "")}</span></li>`).join("");
+  });
+
+  // industry peers: same sub-industry (else industry), ranked
+  if (row) {
+    const level = ok(v("Sub-industry")) ? "Sub-industry" : ok(v("Industry")) ? "Industry" : null;
+    const peerCols = mkt === "IN" ? ["Market Cap (Cr)", "P/E", "ROE %", "ROCE %", "OPM %", "Sales CAGR 3Y %", "Profit CAGR 3Y %", "Improve Score"]
+                                  : ["Market Cap", "P/E", "ROE %", "ROCE %", "OPM %", "Sales CAGR 3Y %", "Profit CAGR 3Y %", "Improve Score"];
+    if (level) {
+      const peers = T.rows.filter(r => r[ix[level]] === v(level));
+      const num0 = x => typeof x === "number" ? x : -Infinity;
+      peers.sort((a, b) => num0(b[ix["Improve Score"]]) - num0(a[ix["Improve Score"]]) || num0(b[ix["ROCE %"]]) - num0(a[ix["ROCE %"]]));
+      const rank = c => { const vals = peers.map(r => r[ix[c]]).filter(x => typeof x === "number").sort((a, b) => b - a); const me = v(c);
+        return typeof me === "number" ? `${vals.indexOf(me) + 1} of ${vals.length}` : "—"; };
+      $("#peers-title").innerHTML = `Industry peers · ${esc(v(level))} <span class="small muted">(${peers.length} companies; ${esc(sym)} ranks ${rank("ROCE %")} on ROCE, ${rank("ROE %")} on ROE, ${rank("Sales CAGR 3Y %")} on 3-year sales growth)</span>`;
+      $("#peers").innerHTML = `<table><thead><tr><th>Company</th>${peerCols.filter(c => ix[c] != null).map(c => `<th class="r">${esc(c)}</th>`).join("")}</tr></thead><tbody>
+        ${peers.slice(0, 40).map(r => `<tr class="click${String(r[0]) === sym ? " me" : ""}" data-go="${esc(r[0])}"><td><b>${esc(r[0])}</b> <span class="tiny muted">${esc(ok(r[ix.Name]) ? r[ix.Name] : "")}</span></td>
+          ${peerCols.filter(c => ix[c] != null).map(c => scCell(k, c, r[ix[c]])).join("")}</tr>`).join("")}</tbody></table>
+        ${peers.length > 40 ? `<div class="small muted" style="margin-top:6px">Top 40 of ${peers.length} by improve score, then ROCE. <a data-ind="${level}" data-val="${esc(v(level))}" class="allpeers">See all in the screener →</a></div>` : ""}`;
+      document.querySelectorAll("#peers [data-go]").forEach(tr => tr.onclick = () => location.hash = `#/co/${mkt}/${encodeURIComponent(tr.dataset.go)}`);
+      const ap = document.querySelector(".allpeers"); if (ap) ap.onclick = () => { const S = scState(k); S.ind = { level, value: v(level) }; S.preset = ""; location.hash = `#/screener-${k}`; };
+    } else $("#peers").innerHTML = `<div class="muted small">No industry tag for this company yet.</div>`;
+  }
+
+  // rotation chart: the company's 6-week tail; its industry's other companies as grey dots (loaded after the page shows)
+  if (rr && window.echarts) {
+    const q = { LEAD: css("--ok"), WEAK: css("--amber"), IMPR: css("--brand2"), LAG: css("--red") };
+    const pts = (rr.t || []).concat([[rr.x, rr.y]]);
+    const span = Math.max(10, ...pts.map(p => Math.abs(p[0])), ...pts.map(p => Math.abs(p[1]))) * 1.25;
+    const c = mount("co-rrg", { tooltip: { trigger: "item" }, grid: { left: 46, right: 16, top: 16, bottom: 34 },
+      xAxis: axisStyle({ type: "value", min: -Math.ceil(span), max: Math.ceil(span), name: "RSR", nameLocation: "middle", nameGap: 22 }),
+      yAxis: axisStyle({ type: "value", min: -Math.ceil(span), max: Math.ceil(span), name: "RSM", nameLocation: "middle", nameGap: 30 }),
+      series: [{ type: "scatter", name: "peers", data: [], symbolSize: 6, itemStyle: { color: css("--na"), opacity: .35 }, tooltip: { formatter: p => esc(p.data.n) } },
+        { type: "line", data: pts, symbol: "circle", symbolSize: (val, p) => (p.dataIndex === pts.length - 1 ? 14 : 5), lineStyle: { color: q[rr.q] || css("--brand2"), width: 2 },
+          itemStyle: { color: q[rr.q] || css("--brand2") }, label: { show: true, formatter: p => (p.dataIndex === pts.length - 1 ? sym : ""), position: "top", color: css("--ink") },
+          markLine: { silent: true, symbol: "none", lineStyle: { color: css("--muted"), opacity: .4 }, data: [{ xAxis: 0 }, { yAxis: 0 }], label: { show: false } },
+          markArea: { silent: true, data: [[{ coord: [0, 0], itemStyle: { color: "rgba(40,199,133,.07)" } }, { coord: [span * 2, span * 2] }], [{ coord: [0, 0], itemStyle: { color: "rgba(251,191,36,.07)" } }, { coord: [span * 2, -span * 2] }],
+            [{ coord: [0, 0], itemStyle: { color: "rgba(93,140,255,.07)" } }, { coord: [-span * 2, span * 2] }], [{ coord: [0, 0], itemStyle: { color: "rgba(255,95,95,.07)" } }, { coord: [-span * 2, -span * 2] }]] } }] });
+    if (c && row) {
+      const level = ok(v("Sub-industry")) ? "Sub-industry" : "Industry";
+      const peerSyms = new Set(T.rows.filter(r => r[ix[level]] === v(level) && String(r[0]) !== sym).map(r => String(r[0])));
+      api(`/api/rrg/${k}`).then(R => {
+        const near = R.rows.filter(r => peerSyms.has(r.s)).map(r => ({ value: [Math.max(-span, Math.min(span, r.x)), Math.max(-span, Math.min(span, r.y))], n: `${r.s} · ${label(r.q)} · score ${num(r.sc)}` }));
+        c.setOption({ series: [{ data: near }] });
+      }).catch(() => {});
+    }
+  }
+}
+
+// ---------------------------------------------------------------- site-wide search (header)
+let _idx = null;
+function wireSearch() {
+  const inp = $("#gsearch"), box = $("#gsug");
+  let sel = 0, hits = [];
+  const load = () => _idx || (_idx = getJSON("data/index.json").then(d => d.rows.map(r => ({ r, key: (r[0] + " " + r[1] + " " + r[3] + " " + r[4] + " " + r[5]).toUpperCase() }))));
+  const go = h => { if (!h) return; box.hidden = true; inp.value = ""; inp.blur(); location.hash = `#/co/${h[2]}/${encodeURIComponent(h[0])}`; };
+  const render = () => {
+    box.innerHTML = hits.length ? hits.map((h, i) => `<div class="sug${i === sel ? " on" : ""}" data-i="${i}"><b>${esc(h[0])}</b> <span class="muted">${esc(h[1])}</span>
+      <span class="tiny muted" style="float:right">${h[2] === "IN" ? "🇮🇳" : "🇺🇸"} ${esc(h[5] || h[4] || h[3] || "")}</span></div>`).join("") : `<div class="sug muted">No company found</div>`;
+    box.hidden = false;
+    box.querySelectorAll("[data-i]").forEach(d => d.onmousedown = e => { e.preventDefault(); go(hits[+d.dataset.i]); });
+  };
+  inp.addEventListener("focus", load);
+  inp.addEventListener("input", debounce(async () => {
+    const q = inp.value.trim().toUpperCase(); if (!q) { box.hidden = true; return; }
+    const L = await load();
+    const exact = [], starts = [], has = [];
+    for (const { r, key } of L) { if (r[0] === q) exact.push(r); else if (r[0].startsWith(q) || r[1].toUpperCase().startsWith(q)) starts.push(r); else if (key.includes(q)) has.push(r); if (exact.length + starts.length + has.length > 400) break; }
+    hits = exact.concat(starts, has).slice(0, 12); sel = 0; render();
+  }, 80));
+  inp.addEventListener("keydown", e => {
+    if (box.hidden) return;
+    if (e.key === "ArrowDown") { sel = Math.min(hits.length - 1, sel + 1); render(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
+    else if (e.key === "Enter") go(hits[sel]);
+    else if (e.key === "Escape") { box.hidden = true; inp.blur(); }
+  });
+  inp.addEventListener("blur", () => setTimeout(() => (box.hidden = true), 150));
+  document.addEventListener("keydown", e => { if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); inp.focus(); } });
+}
