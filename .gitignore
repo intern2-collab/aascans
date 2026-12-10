@@ -10,3 +10,11 @@ cache/
 output/
 __pycache__/
 *.pyc
+
+# site build output and feeds (kept in the Actions cache, never committed)
+build/
+dist/
+feeds/
+tmpfeed/
+webapp/data.json
+webapp/data_r3000.json

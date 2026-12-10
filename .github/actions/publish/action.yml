@@ -1,0 +1,66 @@
+name: Build and publish the site
+description: >
+  Shared by both scan workflows. Takes this run's feed, the other workflow's last feed (kept in the Actions cache,
+  never in the public repo), the ETF scan and rotation data from the SGC site and the screener tabs of the Google
+  Sheet; builds dist/ and deploys it to Cloudflare Pages (behind Cloudflare Access).
+inputs:
+  own: {description: "feed this run wrote (main or r3000)", required: true}
+  other: {description: "the other feed's name", required: true}
+  cloudflare_api_token: {required: true}
+  cloudflare_account_id: {required: true}
+  google_sa_json: {required: false, default: ""}
+  screener_sheet_id: {required: false, default: ""}
+runs:
+  using: composite
+  steps:
+    - name: Keep this run's feed for the other workflow
+      uses: actions/cache/save@v4
+      with:
+        path: feeds/${{ inputs.own }}.json
+        key: aascans-feed-${{ inputs.own }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+    - name: The other workflow's last feed
+      uses: actions/cache/restore@v4
+      with:
+        path: feeds/${{ inputs.other }}.json
+        key: aascans-feed-${{ inputs.other }}-none
+        restore-keys: aascans-feed-${{ inputs.other }}-
+
+    - name: Last ETF scan, rotation and screener data (used if a source is down)
+      uses: actions/cache/restore@v4
+      with:
+        path: build
+        key: aascans-side-none
+        restore-keys: aascans-side-
+
+    - name: ETF scan and rotation data from the SGC site
+      shell: bash
+      run: python tools/fetch_sgc.py || echo "(SGC data kept from the last run)"
+
+    - name: Screener tabs from the Google Sheet
+      shell: bash
+      env:
+        GOOGLE_SA_JSON: ${{ inputs.google_sa_json }}
+        SCREENER_SHEET_ID: ${{ inputs.screener_sheet_id }}
+      run: python tools/fetch_screener.py || echo "(screener data kept from the last run)"
+
+    - name: Keep this side data for the next run
+      uses: actions/cache/save@v4
+      with:
+        path: build
+        key: aascans-side-${{ github.run_id }}-${{ github.run_attempt }}
+
+    - name: Build the site
+      shell: bash
+      run: python tools/build_site.py --feed feeds/main.json --feed feeds/r3000.json --out dist
+
+    - name: Deploy to Cloudflare Pages
+      shell: bash
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ inputs.cloudflare_api_token }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.cloudflare_account_id }}
+      run: |
+        if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets are not set"; exit 1; fi
+        npx --yes wrangler@3 pages project create aascans --production-branch main >/dev/null 2>&1 || true
+        npx --yes wrangler@3 pages deploy dist --project-name aascans --branch main --commit-dirty=true

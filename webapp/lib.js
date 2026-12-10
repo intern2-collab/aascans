@@ -1,0 +1,53 @@
+/* Shared helpers for every page (the rotation code from the SGC site uses the same names). */
+"use strict";
+const $ = s => document.querySelector(s);
+const view = document.getElementById("view");
+const isNA = v => v && typeof v === "object" && "na" in v;
+function na(v) { return `<span class="muted" title="${esc(isNA(v) ? v.na : "not available")}">—</span>`; }
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function pctF(v, d = 1) { if (v == null || isNA(v)) return na(v); return (v * 100).toFixed(d) + "%"; }
+function pctP(v, d = 2) { if (v == null || isNA(v)) return na(v); return (v > 0 ? "+" : "") + Number(v).toFixed(d) + "%"; }
+function num(v, d = 2) { if (v == null || isNA(v) || v === "") return na(v); return Number(v).toLocaleString("en-IN", { maximumFractionDigits: d, minimumFractionDigits: d }); }
+function sign(v) { return v == null || isNA(v) ? "" : v > 0 ? "pos" : v < 0 ? "neg" : ""; }
+const label = s => String(s ?? "").replace(/_/g, " ").replace(/\bS1toS2\b/, "S1→S2");
+function pill(v, extra = "") { if (v == null || isNA(v)) return na(v); return `<span class="pill ${esc(String(v))} ${extra}">${esc(label(v))}</span>`; }
+const css = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
+function card(title, body, sub = "", cls = "") { return `<section class="box ${cls}"><h3>${title}</h3>${sub ? `<div class="sub">${sub}</div>` : ""}${body}</section>`; }
+function chartBox(id, cls = "") { return `<div class="chart ${cls}" id="${id}"></div>`; }
+const debounce = (fn, ms = 120) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+// ---- data: every file is fetched once per visit and kept in memory
+const _cache = new Map();
+function getJSON(path) {
+  if (!_cache.has(path)) _cache.set(path, fetch(path).then(r => { if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`); return r.json(); })
+    .catch(e => { _cache.delete(path); throw e; }));
+  return _cache.get(path);
+}
+// the SGC rotation code asks for /api/rrg/<key>; here that is a static file
+function api(path) {
+  const m = path.match(/^\/api\/rrg\/(\w+)/);
+  return getJSON(m ? `data/sgc/rrg_${m[1]}.json` : path);
+}
+
+// ---- charts (ECharts is loaded only by the pages that draw with it)
+let _ec = null;
+const charts = [];
+function loadECharts() {
+  if (window.echarts) return Promise.resolve();
+  if (!_ec) _ec = new Promise((ok, bad) => { const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"; s.onload = ok; s.onerror = () => bad(new Error("chart library failed to load"));
+    document.head.appendChild(s); });
+  return _ec;
+}
+function mount(id, option) {
+  const el = document.getElementById(id); if (!el || !window.echarts) return;
+  const c = echarts.init(el, null, { renderer: "canvas" });
+  const base = { textStyle: { fontFamily: "Inter", color: css("--muted") }, grid: { left: 52, right: 22, top: 34, bottom: 34 },
+    tooltip: { trigger: "axis", backgroundColor: css("--panel"), borderColor: css("--line"), textStyle: { color: css("--ink") } },
+    legend: { top: 0, textStyle: { color: css("--muted") } } };
+  c.setOption(Object.assign(base, option)); charts.push(c); return c;
+}
+function axisStyle(extra = {}) { return Object.assign({ axisLine: { lineStyle: { color: css("--line") } }, splitLine: { lineStyle: { color: css("--line") } },
+  axisLabel: { color: css("--muted") } }, extra); }
+function disposeCharts() { while (charts.length) { const c = charts.pop(); try { c.dispose(); } catch (e) {} } }
+window.addEventListener("resize", debounce(() => charts.forEach(c => { try { c.resize(); } catch (e) {} }), 150));
