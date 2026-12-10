@@ -5,8 +5,8 @@
 
 const SC_MONEY = { in: c => /\(Cr\)$/.test(c) || /^(Sales|Profit) FY/.test(c), us: c => /^(Market Cap|Latest Rev|Latest Profit|Sales FY|Profit FY)/.test(c) };
 const SC_VIEWS = {
-  overview: { name: "Overview", cols: { in: ["Market Cap (Cr)", "P/E", "P/B", "ROE %", "ROCE %", "D/E", "OPM %", "Rev Growth YoY %", "Profit Growth YoY %", "Promoter %", "Improve Score"],
-                                          us: ["Market Cap", "Price", "P/E", "P/B", "ROE %", "ROCE %", "D/E", "OPM %", "Rev Growth YoY %", "Profit Growth YoY %", "Inst Own %", "Improve Score"] } },
+  overview: { name: "Overview", cols: { in: ["Market Cap (Cr)", "P/E", "P/B", "ROE %", "ROCE %", "D/E", "OPM %", "Rev Growth YoY %", "Profit Growth YoY %", "Promoter %", "Improve Score", "Latest Quarter"],
+                                          us: ["Market Cap", "Price", "P/E", "P/B", "ROE %", "ROCE %", "D/E", "OPM %", "Rev Growth YoY %", "Profit Growth YoY %", "Inst Own %", "Improve Score", "Latest Quarter"] } },
   growth: { name: "Growth", cols: { in: ["Latest Rev (Cr)", "Rev Growth QoQ %", "Rev Growth YoY %", "Latest Profit (Cr)", "Profit Growth QoQ %", "Profit Growth YoY %", "Sales CAGR 3Y %", "Sales CAGR 5Y %", "Sales CAGR 10Y %", "Profit CAGR 3Y %", "Profit CAGR 5Y %", "Profit CAGR 10Y %"],
                                      us: ["Latest Rev", "Rev Growth QoQ %", "Rev Growth YoY %", "Latest Profit", "Profit Growth QoQ %", "Profit Growth YoY %", "Sales CAGR 3Y %", "Sales CAGR 5Y %", "Sales CAGR 10Y %", "Profit CAGR 3Y %", "Profit CAGR 5Y %", "Profit CAGR 10Y %"] } },
   trends: { name: "6-year trends", cols: { in: ["ROCE Trend", "ROCE Improving", "ROE Trend", "ROE Improving", "OPM Trend", "OPM Improving", "Sales Trend", "Sales Improving", "Profit Trend", "Profit Improving", "Improve Score", "ALL IMPROVING"],
@@ -32,9 +32,13 @@ function scMoney(k, v) {
   const a = Math.abs(v), s = v < 0 ? "-" : "";
   return a >= 1e12 ? `${s}$${(a / 1e12).toFixed(2)}T` : a >= 1e9 ? `${s}$${(a / 1e9).toFixed(2)}B` : a >= 1e6 ? `${s}$${(a / 1e6).toFixed(1)}M` : `${s}$${a.toFixed(0)}`;
 }
+const scNA = v => v == null || v === "" || (typeof v === "string" && v.startsWith("n/a"));
+const SC_FLAG = c => /Improving$|^ALL IMPROVING$|^FII Up|^Financial Co$/.test(c);
 function scCell(k, c, v) {
-  if (v == null || v === "") return `<td class="muted">—</td>`;
+  if (typeof v === "string" && v.startsWith("n/a")) return `<td class="r na" title="${esc(v.replace(/^n\/a:\s*/, ""))}">n/a</td>`;
   if (v === "YES" || v === true) return `<td class="yes">✓</td>`;
+  if (SC_FLAG(c)) return `<td class="muted">no</td>`;
+  if (v == null || v === "") return `<td class="muted">—</td>`;
   if (typeof v !== "number") return `<td>${esc(v)}</td>`;
   if (SC_MONEY[k](c)) return `<td class="r num">${scMoney(k, v)}</td>`;
   const h = SC_HEAT.find(([re]) => re.test(c));
@@ -51,7 +55,7 @@ async function screenerPage(k) {
   const yes = v => v === "YES" || v === true;
   view.innerHTML = `
   <div class="note">${k === "in" ? "India" : "US"} fundamentals screener: <b>${T.rows.length.toLocaleString()}</b> companies, read from the sheet's '${esc(T.tab)}' tab at ${esc(T.read)}.
-    ${k === "in" ? "Money in ₹ crore." : "Money in US$."} "Improving" = rose in most of the last six years and ended higher (one dip allowed). Click a company for its history.</div>
+    ${k === "in" ? "Money in ₹ crore." : "Money in US$."} "Improving" = rose in most of the last six years and ended higher (one dip allowed). <b>n/a</b> = the figure cannot exist for that company (hover for why: loss-making, too few years of results, bank, negative net worth…). Click a company for its history.</div>
   <div class="fbar" id="sc-presets">${SC_PRESETS[k].map(([c, t]) => `<button class="btn small" data-preset="${esc(c)}">${t} <span class="muted" data-n="${esc(c)}"></span></button>`).join("")}</div>
   <div class="fbar">
     <input id="sc-q" placeholder="Search symbol…" value="${esc(S.q)}" autocomplete="off" style="width:170px">
@@ -79,8 +83,8 @@ async function screenerPage(k) {
       return true;
     });
     const i = ix[S.sort];
-    if (i != null) list.sort((a, b) => { const x = a[i], y = b[i]; const nx = x == null || x === "", ny = y == null || y === "";
-      if (nx || ny) return nx - ny; return (x < y ? -1 : x > y ? 1 : 0) * S.dir; });
+    if (i != null) list.sort((a, b) => { const x = a[i], y = b[i]; const nx = scNA(x), ny = scNA(y);
+      if (nx || ny) return nx - ny; return (x < y ? -1 : x > y ? 1 : 0) * S.dir; });      // n/a cells always last
     return list;
   };
   const draw = () => {
@@ -117,7 +121,8 @@ function scDrawer(k, T, ix, r) {
   const v = c => (ix[c] == null ? null : r[ix[c]]);
   const fy = m => [0, 1, 2, 3, 4, 5].map(i => v(`${m} FY${i ? "-" + i : "0"}`));
   const metrics = ["ROCE", "ROE", "OPM", "Sales", "Profit"];
-  const fmt = (m, x) => x == null || x === "" ? "—" : (m === "Sales" || m === "Profit") ? scMoney(k, x) : Number(x).toFixed(1) + "%";
+  const fmt = (m, x) => typeof x === "string" && x.startsWith("n/a") ? `<span class="na" title="${esc(x.replace(/^n\/a:\s*/, ""))}">n/a</span>`
+    : x == null || x === "" ? "—" : (m === "Sales" || m === "Profit") ? scMoney(k, x) : Number(x).toFixed(1) + "%";
   const other = T.cols.filter(c => !/ FY(0|-\d)$/.test(c) && c !== "Symbol");
   const d = $("#drawer");
   d.innerHTML = `<button class="btn small close" onclick="closeDrawer()">✕</button><h2 style="margin:0 0 4px">${esc(v("Symbol"))}</h2>
@@ -126,6 +131,7 @@ function scDrawer(k, T, ix, r) {
       ${metrics.map(m => `<tr><td><b>${m}</b></td>${fy(m).map(x => `<td class="r num">${fmt(m, x)}</td>`).join("")}<td>${esc(v(m + " Trend") || "")} ${v(m + " Improving") === "YES" ? '<span class="yes">✓ improving</span>' : ""}</td></tr>`).join("")}
     </tbody></table></div>
     <div class="section-title">Every field</div>
-    <table><tbody>${other.map(c => `<tr><td class="muted">${esc(c)}</td>${scCell(k, c, v(c))}</tr>`).join("")}</tbody></table>`;
+    <table><tbody>${other.map(c => { const x = v(c); return `<tr><td class="muted">${esc(c)}</td>${typeof x === "string" && x.startsWith("n/a")
+      ? `<td class="na wrap">${esc(x)}</td>` : scCell(k, c, x)}</tr>`; }).join("")}</tbody></table>`;
   d.classList.add("on");
 }

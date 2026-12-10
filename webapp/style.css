@@ -90,3 +90,4 @@ tr.click:hover td{background:var(--panel2);cursor:pointer}
   overflow:auto;padding:18px 20px;transform:translateX(100%);transition:transform .18s ease}
 .drawer.on{transform:none}
 @media (max-width:560px){.pgrid{grid-template-columns:1fr}.g2{grid-template-columns:1fr}.wrap{padding:12px}}
+.na{color:var(--na);font-size:12px;cursor:help} td.na.wrap{white-space:normal;cursor:default}
