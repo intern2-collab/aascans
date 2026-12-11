@@ -8,7 +8,7 @@ async function companyPage(mkt, sym) {
   const k = CO_KEY[mkt] || "in";
   const fid = `${mkt}_${sym.replace(/[^A-Za-z0-9]+/g, "-")}`;
   const [T, co, idx] = await Promise.all([
-    getJSON(`data/screener/${k}.json`).catch(() => null),
+    scLoad(k).catch(() => null),
     getJSON(`data/co/${fid}.json`).catch(() => null),
     getJSON("data/index.json").catch(() => null),
     loadECharts().catch(() => null)]);
@@ -30,14 +30,16 @@ async function companyPage(mkt, sym) {
   const flags = ["ROCE", "ROE", "OPM", "Sales", "Profit"].filter(m => v(`${m} Improving`) === "YES");
   if (mkt === "IN" && v("FII Up QoQ") === "YES") flags.push("FII (QoQ)");
   if (mkt === "US" && v("Inst Improving") === "YES") flags.push("Institutions");
-  const own = mkt === "IN" ? [["Promoter %", "Promoter"], ["FII Chg QoQ", "FII Δ QoQ"], ["DII Chg QoQ", "DII Δ QoQ"]] : [["Inst Own %", "Institutions"], ["Inst Chg QoQ", "Inst Δ QoQ"]];
+  const own = mkt === "IN" ? [["Promoter %", "Promoter"], ["Promoter Chg QoQ", "Promoter Δ QoQ"], ["FII Chg QoQ", "FII Δ QoQ"], ["DII Chg QoQ", "DII Δ QoQ"]] : [["Inst Own %", "Institutions"], ["Inst Chg QoQ", "Inst Δ QoQ"]];
   const tv = (mkt === "IN" ? "NSE:" : "") + sym.replace(/-/g, ".");
 
   view.innerHTML = `
   <div class="co-head">
     <div><h1 class="co-name">${esc(name)}</h1>
       <div class="small muted">${esc(sym)} · ${mkt === "IN" ? "NSE" : "US"}${ok(v("Results Basis")) ? " · " + esc(v("Results Basis")) + " results" : ""}${ok(v("Latest Quarter")) ? " · latest quarter " + esc(v("Latest Quarter")) : ""}${ok(v("Latest FY")) ? " · FY " + esc(v("Latest FY")) : ""}</div>
-      <div class="tags">${tags.map(([c, t]) => `<a class="tag" data-ind="${esc(c)}" data-val="${esc(t)}" title="All companies in this ${c.toLowerCase()}">${esc(t)}</a>`).join('<span class="muted">›</span>')}</div></div>
+      <div class="tags">${tags.map(([c, t]) => `<a class="tag" data-ind="${esc(c)}" data-val="${esc(t)}" title="All companies in this ${c.toLowerCase()}">${esc(t)}</a>`).join('<span class="muted">›</span>')}
+        ${ok(v("Market Cap Category")) ? `<a class="tag cap" data-cap="${esc(v("Market Cap Category"))}" title="${esc(SC_CAP_RULE[k])}${typeof v("Market Cap Rank") === "number" ? " · rank " + v("Market Cap Rank") : ""}">${esc(v("Market Cap Category"))} cap</a>` : ""}
+        ${String(v("Theme") || "").split(", ").filter(Boolean).map(th => `<a class="tag theme" data-theme="${esc(th)}">${esc(th)}</a>`).join("")}</div></div>
     <div class="co-badges">
       ${rr ? `<div class="badge">Rotation ${pill(rr.q)} <span class="num ${sign(rr.sc)}">${num(rr.sc)}</span></div>` : ""}
       ${brk ? `<div class="badge hot">▲ ${brk} breakout${brk > 1 ? "s" : ""}</div>` : ""}
@@ -45,8 +47,8 @@ async function companyPage(mkt, sym) {
       ${flags.length ? `<div class="badge ok">↑ ${flags.join(" · ")}</div>` : ""}
     </div>
   </div>
-  ${row ? `<div class="grid kpis">${[["Market Cap (Cr)", "Market cap (₹ cr)"], ["Market Cap", "Market cap"], ["Price", "Price"], ["P/E", "P/E"], ["P/B", "P/B"], ["ROE %", "ROE %"], ["ROCE %", "ROCE %"],
-      ["D/E", "Debt / equity"], ["OPM %", "Op. margin %"], ...own].filter(([c]) => ix[c] != null).map(([c, t]) => `<div class="kpi"><div class="tiny muted">${t}</div><div class="mid num">${show(c)}</div></div>`).join("")}</div>`
+  ${row ? `<div class="grid kpis">${[["Market Cap (Cr)", "Market cap (₹ cr)"], ["Market Cap", "Market cap"], ["Price", "Price"], ["P/E", "P/E"], ["PEG", "PEG"], ["P/B", "P/B"], ["ROE %", "ROE %"], ["ROCE %", "ROCE %"],
+      ["D/E", "Debt / equity"], ["Debt (Cr)", "Debt (₹ cr)"], ["Debt", "Debt"], ["OPM %", "Op. margin %"], ...own].filter(([c]) => ix[c] != null).map(([c, t]) => `<div class="kpi"><div class="tiny muted">${t}</div><div class="mid num">${show(c)}</div></div>`).join("")}</div>`
     : `<div class="note">No fundamentals for ${esc(sym)} in the screener (fund, recent listing or outside its list).</div>`}
 
   <div class="section-title">Technicals</div>
@@ -79,8 +81,10 @@ async function companyPage(mkt, sym) {
   <details class="box" style="margin-top:14px"><summary class="small muted" style="cursor:pointer">Every field from the sheet</summary>
     <table style="margin-top:8px"><tbody>${T.cols.map(c => `<tr><td class="muted">${esc(c)}</td><td class="wrap">${show(c)}</td></tr>`).join("")}</tbody></table></details>` : ""}`;
 
+  document.querySelectorAll(".tag[data-cap]").forEach(a => a.onclick = () => { const S = scState(k); S.cap = a.dataset.cap; S.ind = null; S.preset = ""; S.view = "key"; location.hash = `#/screener-${k}`; });
+  document.querySelectorAll(".tag[data-theme]").forEach(a => a.onclick = () => { const S = scState(k); S.theme = a.dataset.theme; S.ind = null; S.preset = ""; S.view = "key"; location.hash = `#/screener-${k}`; });
   document.querySelectorAll(".tag[data-ind]").forEach(a => a.onclick = () => {
-    const S = scState(k); S.ind = { level: a.dataset.ind, value: a.dataset.val }; S.preset = ""; S.view = "overview"; location.hash = `#/screener-${k}`; });
+    const S = scState(k); S.ind = { level: a.dataset.ind, value: a.dataset.val }; S.preset = ""; S.view = "key"; location.hash = `#/screener-${k}`; });
 
   // main price chart: daily / weekly
   const mainCv = document.querySelector(".co-main");

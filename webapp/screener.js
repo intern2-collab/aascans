@@ -3,8 +3,18 @@
    table readable (the sheet has 70 columns); a click opens one company's six-year history. */
 "use strict";
 
-const SC_MONEY = { in: c => /\(Cr\)$/.test(c) || /^(Sales|Profit) FY/.test(c), us: c => /^(Market Cap|Latest Rev|Latest Profit|Sales FY|Profit FY)/.test(c) };
+const SC_MONEY = { in: c => /\(Cr\)$/.test(c) || /^(Sales|Profit) FY/.test(c), us: c => /^(Market Cap|Latest Rev|Latest Profit|Sales FY|Profit FY|Debt)$|^(Sales|Profit) FY/.test(c) };
+// the ten measures asked for, side by side
+const SC_KEY = {
+  in: ["Market Cap (Cr)", "Market Cap Category", "P/E", "PEG", "ROE %", "ROCE %", "D/E", "Debt (Cr)", "Sales CAGR 3Y %", "Sales CAGR 5Y %", "Sales CAGR 10Y %",
+       "Profit CAGR 3Y %", "Profit CAGR 5Y %", "Profit CAGR 10Y %", "Promoter Chg QoQ", "FII Chg QoQ", "DII Chg QoQ"],
+  us: ["Market Cap", "Market Cap Category", "P/E", "PEG", "ROE %", "ROCE %", "D/E", "Debt", "Sales CAGR 3Y %", "Sales CAGR 5Y %", "Sales CAGR 10Y %",
+       "Profit CAGR 3Y %", "Profit CAGR 5Y %", "Profit CAGR 10Y %", "Inst Own %", "Inst Chg QoQ"] };
+const SC_CAPS = ["Large", "Mid", "Small", "Micro"];
+const SC_CAP_RULE = { in: "SEBI / AMFI ranks by market cap: Large = top 100, Mid = 101-250, Small = 251-500, Micro = beyond 500",
+                      us: "Large ≥ $10 bn, Mid $2-10 bn, Small $300 m-2 bn, Micro < $300 m" };
 const SC_VIEWS = {
+  key: { name: "Key metrics", cols: SC_KEY },
   overview: { name: "Overview", cols: { in: ["Market Cap (Cr)", "P/E", "P/B", "ROE %", "ROCE %", "D/E", "OPM %", "Rev Growth YoY %", "Profit Growth YoY %", "Promoter %", "Improve Score", "Latest Quarter"],
                                           us: ["Market Cap", "Price", "P/E", "P/B", "ROE %", "ROCE %", "D/E", "OPM %", "Rev Growth YoY %", "Profit Growth YoY %", "Inst Own %", "Improve Score", "Latest Quarter"] } },
   growth: { name: "Growth", cols: { in: ["Latest Rev (Cr)", "Rev Growth QoQ %", "Rev Growth YoY %", "Latest Profit (Cr)", "Profit Growth QoQ %", "Profit Growth YoY %", "Sales CAGR 3Y %", "Sales CAGR 5Y %", "Sales CAGR 10Y %", "Profit CAGR 3Y %", "Profit CAGR 5Y %", "Profit CAGR 10Y %"],
@@ -12,7 +22,7 @@ const SC_VIEWS = {
   trends: { name: "6-year trends", cols: { in: ["ROCE Trend", "ROCE Improving", "ROE Trend", "ROE Improving", "OPM Trend", "OPM Improving", "Sales Trend", "Sales Improving", "Profit Trend", "Profit Improving", "Improve Score", "ALL IMPROVING"],
                                            us: ["ROCE Trend", "ROCE Improving", "ROE Trend", "ROE Improving", "OPM Trend", "OPM Improving", "Sales Trend", "Sales Improving", "Profit Trend", "Profit Improving", "Improve Score", "ALL IMPROVING"] } },
   industries: { name: "By industry", cols: { in: [], us: [] } },
-  owners: { name: "Ownership", cols: { in: ["Promoter %", "FII Chg QoQ", "FII Chg YoY", "DII Chg QoQ", "DII Chg YoY", "FII Up QoQ", "FII Up YoY"],
+  owners: { name: "Ownership", cols: { in: ["Promoter %", "Promoter Chg QoQ", "Promoter Chg YoY", "FII Chg QoQ", "FII Chg YoY", "DII Chg QoQ", "DII Chg YoY", "FII Up QoQ", "FII Up YoY"],
                                        us: ["Inst Own %", "Inst Chg QoQ", "Inst Chg YoY", "Inst Improving"] } },
 };
 const SC_PRESETS = {
@@ -20,12 +30,12 @@ const SC_PRESETS = {
   us: [["", "All"], ["ALL IMPROVING", "All improving"], ["ROCE Improving", "ROCE ↑"], ["ROE Improving", "ROE ↑"], ["OPM Improving", "OPM ↑"], ["Sales Improving", "Sales ↑"], ["Profit Improving", "Profit ↑"], ["Inst Improving", "Institutions ↑"]],
 };
 // green / red cell shading, as in the sheet: [column test, good at or above, bad below]
-const SC_HEAT = [[/^(ROE|ROCE) %$/, 15, 0], [/Growth (QoQ|YoY) %$/, 15, 0], [/^OPM %$/, 8, 0], [/CAGR/, 15, 0], [/(FII|DII|Inst) Chg QoQ/, 1, 0], [/(FII|DII|Inst) Chg YoY/, 5, 0]];
+const SC_HEAT = [[/^(ROE|ROCE) %$/, 15, 0], [/Growth (QoQ|YoY) %$/, 15, 0], [/^OPM %$/, 8, 0], [/CAGR/, 15, 0], [/(FII|DII|Inst|Promoter) Chg QoQ/, 1, 0], [/(FII|DII|Inst|Promoter) Chg YoY/, 5, 0], [/^PEG$/, 1e9, 0]];
 const SCS = { in: null, us: null };
 
 function scState(k) {
-  return SCS[k] || (SCS[k] = { preset: "", view: "overview", q: "", sort: k === "in" ? "Market Cap (Cr)" : "Market Cap", dir: -1, limit: 150, ind: null,
-    indLevel: "Sub-industry", indSort: "score",
+  return SCS[k] || (SCS[k] = { preset: "", view: "key", cap: "", theme: "", q: "", sort: k === "in" ? "Market Cap (Cr)" : "Market Cap", dir: -1, limit: 150, ind: null,
+    indLevel: "Sub-industry", indSort: "roce",
     min: { "Market Cap": "", "ROE %": "", "ROCE %": "", "Improve Score": "" }, max: { "P/E": "", "D/E": "" } });
 }
 function scMoney(k, v) {
@@ -48,20 +58,59 @@ function scCell(k, c, v) {
   return `<td class="r num ${cls}">${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</td>`;
 }
 
+// columns the site works out from the sheet: market-cap category, theme, PEG; and placeholders for columns the
+// screener scripts add from their next run (Debt, promoter change)
+function scAugment(k, T, themes) {
+  if (T._aug) return T; T._aug = true;
+  let I = {}; const idx = () => (I = Object.fromEntries(T.cols.map((c, i) => [c, i]))); idx();
+  const put = (c, f) => { if (I[c] == null) { T.cols.push(c); T.rows.forEach(r => r.push(f(r))); idx(); } };
+  const later = "n/a: added from the next screener refresh";
+  if (k === "in") { put("Debt (Cr)", () => later); put("Promoter Chg QoQ", () => later); put("Promoter Chg YoY", () => later); }
+  else put("Debt", () => later);
+  const mc = k === "in" ? "Market Cap (Cr)" : "Market Cap";
+  const rank = new Map(T.rows.filter(r => typeof r[I[mc]] === "number").sort((a, b) => b[I[mc]] - a[I[mc]]).map((r, i) => [r, i + 1]));
+  put("Market Cap Category", r => { const v = r[I[mc]]; if (typeof v !== "number") return "n/a: no market cap";
+    if (k === "in") { const n = rank.get(r); return n <= 100 ? "Large" : n <= 250 ? "Mid" : n <= 500 ? "Small" : "Micro"; }
+    return v >= 1e10 ? "Large" : v >= 2e9 ? "Mid" : v >= 3e8 ? "Small" : "Micro"; });
+  put("Market Cap Rank", r => rank.get(r) || "n/a: no market cap");
+  const th = {}; Object.entries((themes || {})[k] || {}).forEach(([name, syms]) => syms.forEach(s => (th[s] = th[s] ? th[s] + ", " + name : name)));
+  put("Theme", r => th[r[0]] || "");
+  put("PEG", r => { const pe = r[I["P/E"]], g = r[I["Profit CAGR 3Y %"]];
+    if (typeof pe !== "number" || pe <= 0) return "n/a: no P/E (loss-making or not reported)";
+    if (typeof g !== "number") return "n/a: no 3-year profit growth figure";
+    if (g <= 0) return "n/a: profit fell over 3 years (PEG needs growth)";
+    return Math.round(pe / g * 100) / 100; });
+  return T;
+}
+async function scLoad(k) {
+  const [T, th] = await Promise.all([getJSON(`data/screener/${k}.json`), getJSON("themes.json").catch(() => ({}))]);
+  return scAugment(k, T, th);
+}
+// medians (ratios) or totals (money) of a list of rows, per column
+function scMedian(vals) { const a = vals.filter(x => typeof x === "number").sort((x, y) => x - y); if (!a.length) return null;
+  const m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : Math.round((a[m - 1] + a[m]) / 2 * 100) / 100; }
+let _xlsx = null;
+function loadXLSX() { if (window.XLSX) return Promise.resolve(); return _xlsx || (_xlsx = new Promise((ok, bad) => { const s = document.createElement("script");
+  s.src = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"; s.onload = ok; s.onerror = () => bad(new Error("Excel library failed to load")); document.head.appendChild(s); })); }
+
 async function screenerPage(k) {
-  const T = await getJSON(`data/screener/${k}.json`).catch(() => null);
+  const T = await scLoad(k).catch(() => null);
   if (!T) { view.innerHTML = `<div class="note warn">The ${k === "in" ? "India" : "US"} screener has not been published yet: the next site build reads it from the Google Sheet.</div>`; return; }
   const ix = Object.fromEntries(T.cols.map((c, i) => [c, i]));
   const S = scState(k);
   const mcap = k === "in" ? "Market Cap (Cr)" : "Market Cap";
   const yes = v => v === "YES" || v === true;
+  const val0 = (r, c) => (ix[c] == null ? null : r[ix[c]]);
+  const themeNames = [...new Set(T.rows.flatMap(r => String(val0(r, "Theme") || "").split(", ").filter(Boolean)))].sort();
   view.innerHTML = `
   <div class="note">${k === "in" ? "India" : "US"} fundamentals screener: <b>${T.rows.length.toLocaleString()}</b> companies, read from the sheet's '${esc(T.tab)}' tab at ${esc(T.read)}.
-    ${k === "in" ? "Money in ₹ crore." : "Money in US$."} "Improving" = rose in most of the last six years and ended higher (one dip allowed). <b>n/a</b> = the figure cannot exist for that company (hover for why: loss-making, too few years of results, bank, negative net worth…). Click a company for its history.</div>
+    ${k === "in" ? "Money in ₹ crore." : "Money in US$."} "Improving" = rose in most of the last six years and ended higher (one dip allowed). <b>n/a</b> = the figure cannot exist for that company (hover for why: loss-making, too few years of results, bank, negative net worth…). <b>PEG</b> = P/E ÷ 3-year profit CAGR. <b>Market cap category</b>: ${SC_CAP_RULE[k]}. Click a company for its full page.</div>
   <div class="fbar" id="sc-presets">${SC_PRESETS[k].map(([c, t]) => `<button class="btn small" data-preset="${esc(c)}">${t} <span class="muted" data-n="${esc(c)}"></span></button>`).join("")}</div>
   <div class="fbar">
     <input id="sc-q" placeholder="Search name, symbol or industry…" value="${esc(S.q)}" autocomplete="off" style="width:240px">
+    <select id="sc-cap"><option value="">Market cap: all</option>${SC_CAPS.map(c => `<option value="${c}" ${S.cap === c ? "selected" : ""}>${c} cap (${T.rows.filter(r => val0(r, "Market Cap Category") === c).length})</option>`).join("")}</select>
     ${["Sector", "Industry", "Sub-industry"].filter(c => ix[c] != null).map(c => `<select data-indsel="${c}" style="max-width:200px"><option value="">${c}: all</option></select>`).join("")}
+    ${themeNames.length ? `<select id="sc-theme"><option value="">Theme: all</option>${themeNames.map(n => `<option ${S.theme === n ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>` : ""}
     <span class="small muted">Market cap ≥</span><input class="n" data-min="Market Cap" value="${esc(S.min["Market Cap"])}" placeholder="${k === "in" ? "₹ cr" : "US$ bn"}">
     <span class="small muted">ROE ≥</span><input class="n" data-min="ROE %" value="${esc(S.min["ROE %"])}" placeholder="%">
     <span class="small muted">ROCE ≥</span><input class="n" data-min="ROCE %" value="${esc(S.min["ROCE %"])}" placeholder="%">
@@ -69,7 +118,7 @@ async function screenerPage(k) {
     <span class="small muted">D/E ≤</span><input class="n" data-max="D/E" value="${esc(S.max["D/E"])}">
     <span class="small muted">Score ≥</span><input class="n" data-min="Improve Score" value="${esc(S.min["Improve Score"])}" placeholder="0-7">
     <span style="margin-left:auto" class="seg" id="sc-views">${Object.entries(SC_VIEWS).map(([v, o]) => `<button data-view="${v}">${o.name}</button>`).join("")}</span>
-    <button class="btn small" id="sc-csv">Download CSV</button>
+    <button class="btn small" id="sc-csv">CSV</button><button class="btn small" id="sc-xlsx">Excel</button>
   </div>
   <div class="box"><div class="small muted" id="sc-count" style="margin-bottom:6px"></div><div class="tablewrap" style="max-height:70vh"><table><thead id="sc-head"></thead><tbody id="sc-body"></tbody></table></div>
     <div id="sc-more" style="margin-top:8px"></div></div>`;
@@ -81,7 +130,9 @@ async function screenerPage(k) {
     const list = T.rows.filter(r => {
       if (S.preset && !yes(val(r, S.preset))) return false;
       if (S.ind && val(r, S.ind.level) !== S.ind.value) return false;
-      if (q && !(String(val(r, "Symbol")) + " " + (val(r, "Name") || "") + " " + (val(r, "Sub-industry") || "") + " " + (val(r, "Industry") || "") + " " + (val(r, "Sector") || "")).toUpperCase().includes(q)) return false;
+      if (S.cap && val(r, "Market Cap Category") !== S.cap) return false;
+      if (S.theme && !String(val(r, "Theme") || "").split(", ").includes(S.theme)) return false;
+      if (q && !(String(val(r, "Symbol")) + " " + (val(r, "Name") || "") + " " + (val(r, "Sub-industry") || "") + " " + (val(r, "Industry") || "") + " " + (val(r, "Sector") || "") + " " + (val(r, "Theme") || "")).toUpperCase().includes(q)) return false;
       for (const [c, m] of mins) { const v = val(r, c); if (typeof v !== "number" || v < m) return false; }
       for (const [c, m] of maxs) { const v = val(r, c); if (typeof v !== "number" || v > m) return false; }
       return true;
@@ -91,6 +142,8 @@ async function screenerPage(k) {
       if (nx || ny) return nx - ny; return (x < y ? -1 : x > y ? 1 : 0) * S.dir; });      // n/a cells always last
     return list;
   };
+  const scFilterText = () => { const f = [S.cap && S.cap + " cap", S.theme, S.ind && S.ind.value, S.preset && SC_PRESETS[k].find(p => p[0] === S.preset)[1], S.q && `"${S.q}"`].filter(Boolean);
+    return f.length ? ` in <b>${esc(f.join(" · "))}</b>` : ""; };
   const draw = () => {
     document.querySelectorAll("#sc-presets [data-preset]").forEach(b => b.classList.toggle("on", b.dataset.preset === S.preset));
     document.querySelectorAll("#sc-views [data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === S.view));
@@ -105,10 +158,15 @@ async function screenerPage(k) {
     if (S.view === "industries") return drawIndustries();
     const cols = ["Symbol", ...SC_VIEWS[S.view].cols[k].filter(c => ix[c] != null)];
     const list = filtered();
-    $("#sc-count").textContent = `${list.length.toLocaleString()} of ${T.rows.length.toLocaleString()} companies · sorted by ${S.sort} ${S.dir < 0 ? "high to low" : "low to high"}`;
+    const money = c => SC_MONEY[k](c), tot = c => list.reduce((s, r) => s + (typeof val(r, c) === "number" ? val(r, c) : 0), 0);
+    const debtC = k === "in" ? "Debt (Cr)" : "Debt";
+    $("#sc-count").innerHTML = `<b>${list.length.toLocaleString()}</b> of ${T.rows.length.toLocaleString()} companies${scFilterText()} · total market cap ${scMoney(k, tot(mcap))}${list.some(r => typeof val(r, debtC) === "number") ? ` · total debt ${scMoney(k, tot(debtC))}` : ""} · sorted by ${esc(S.sort)} ${S.dir < 0 ? "high to low" : "low to high"}`;
+    const sumRow = list.length > 1 ? `<tr class="sumrow"><td class="symc"><b>Median of these ${list.length.toLocaleString()}</b><div class="tiny muted">money columns: total</div></td>${cols.slice(1).map(c => {
+      if (money(c)) return list.some(r => typeof val(r, c) === "number") ? `<td class="r num">${scMoney(k, tot(c))}</td>` : `<td></td>`;
+      const m = scMedian(list.map(r => val(r, c))); return m == null ? `<td></td>` : scCell(k, c, m); }).join("")}</tr>` : "";
     $("#sc-head").innerHTML = `<tr>${cols.map(c => `<th class="${c === "Symbol" ? "" : "r"}" data-sort="${esc(c)}" style="cursor:pointer">${esc(c)}${S.sort === c ? (S.dir < 0 ? " ▼" : " ▲") : ""}</th>`).join("")}</tr>`;
     const sub = r => { const s = val(r, "Sub-industry"), n = val(r, "Name"); return [n && !String(n).startsWith("n/a") ? n : "", s && !String(s).startsWith("n/a") ? s : ""].filter(Boolean).join(" · "); };
-    $("#sc-body").innerHTML = list.slice(0, S.limit).map((r, n) => `<tr class="click" data-row="${T.rows.indexOf(r)}">${cols.map(c => c === "Symbol"
+    $("#sc-body").innerHTML = sumRow + list.slice(0, S.limit).map((r, n) => `<tr class="click" data-row="${T.rows.indexOf(r)}">${cols.map(c => c === "Symbol"
       ? `<td class="symc"><b>${esc(val(r, c))}</b><div class="tiny muted">${esc(sub(r))}</div></td>` : scCell(k, c, val(r, c))).join("")}</tr>`).join("");
     $("#sc-more").innerHTML = list.length > S.limit ? `<button class="btn small" id="sc-morebtn">Show ${Math.min(500, list.length - S.limit)} more</button>` : "";
     const mb = $("#sc-morebtn"); if (mb) mb.onclick = () => { S.limit += 500; draw(); };
@@ -116,34 +174,44 @@ async function screenerPage(k) {
     document.querySelectorAll("#sc-body [data-row]").forEach(tr => tr.onclick = () => location.hash = `#/co/${k.toUpperCase()}/${encodeURIComponent(T.rows[+tr.dataset.row][0])}`);
     window._scList = () => ({ cols, list });
   };
-  // which industry is best: one row per industry with medians and its best company
+  // which industry (or cap band, or theme) is best: one row per group with the key measures' medians and its best company
+  const GROUPS = ["Sector", "Industry", "Sub-industry", "Market Cap Category", "Theme"].filter(c => ix[c] != null && (c !== "Theme" || themeNames.length));
+  const GM = () => [["n", "Companies"], ["mcap", "Total market cap", mcap, "sum"], ["pe", "P/E", "P/E"], ["peg", "PEG", "PEG"], ["roe", "ROE %", "ROE %"], ["roce", "ROCE %", "ROCE %"],
+    ["de", "D/E", "D/E"], ["s3", "Sales CAGR 3Y %", "Sales CAGR 3Y %"], ["s5", "Sales CAGR 5Y %", "Sales CAGR 5Y %"], ["s10", "Sales CAGR 10Y %", "Sales CAGR 10Y %"],
+    ["p3", "Profit CAGR 3Y %", "Profit CAGR 3Y %"], ["p5", "Profit CAGR 5Y %", "Profit CAGR 5Y %"], ["p10", "Profit CAGR 10Y %", "Profit CAGR 10Y %"],
+    ...(k === "in" ? [["pr", "Promoter Chg QoQ", "Promoter Chg QoQ"], ["fii", "FII Chg QoQ", "FII Chg QoQ"]] : [["inst", "Inst Chg QoQ", "Inst Chg QoQ"]]),
+    ["score", "Improve Score", "Improve Score"]];
+  const groupRows = (rows, L) => {
+    const groups = {};
+    rows.forEach(r => { const gs = L === "Theme" ? String(val(r, L) || "").split(", ").filter(Boolean) : [val(r, L)];
+      gs.forEach(g => { if (!g || String(g).startsWith("n/a")) return; (groups[g] = groups[g] || []).push(r); }); });
+    const num = (r, c) => (typeof val(r, c) === "number" ? val(r, c) : -1e9);
+    return Object.entries(groups).map(([g, rs]) => {
+      const o = { g, rs, n: rs.length, best: rs.slice().sort((a, b) => num(b, "Improve Score") - num(a, "Improve Score") || num(b, "ROCE %") - num(a, "ROCE %"))[0] };
+      GM().slice(1).forEach(([key, , c, how]) => (o[key] = how === "sum" ? rs.reduce((s, r) => s + (typeof val(r, c) === "number" ? val(r, c) : 0), 0) : scMedian(rs.map(r => val(r, c)))));
+      return o; });
+  };
   const drawIndustries = () => {
-    const L = S.indLevel, rows = filtered(), groups = {};
-    rows.forEach(r => { const g = val(r, L); if (!g || String(g).startsWith("n/a")) return; (groups[g] = groups[g] || []).push(r); });
-    const med = (rs, c) => { const a = rs.map(r => val(r, c)).filter(x => typeof x === "number").sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; };
-    const metric = { score: "Improve Score", roce: "ROCE %", roe: "ROE %", sales: "Sales CAGR 3Y %", profit: "Profit CAGR 3Y %", opm: "OPM %" };
-    const G = Object.entries(groups).map(([g, rs]) => {
-      const best = rs.slice().sort((a, b) => (val(b, "Improve Score") || 0) - (val(a, "Improve Score") || 0) || ((typeof val(b, "ROCE %") === "number" ? val(b, "ROCE %") : -1e9) - (typeof val(a, "ROCE %") === "number" ? val(a, "ROCE %") : -1e9)))[0];
-      return { g, n: rs.length, score: med(rs, "Improve Score"), roce: med(rs, "ROCE %"), roe: med(rs, "ROE %"), opm: med(rs, "OPM %"), sales: med(rs, "Sales CAGR 3Y %"), profit: med(rs, "Profit CAGR 3Y %"),
-        imp: rs.filter(r => (val(r, "Improve Score") || 0) >= 4).length, all: rs.filter(r => yes(val(r, "ALL IMPROVING"))).length, best };
-    }).filter(x => x.n >= 1).sort((a, b) => ((b[S.indSort] ?? -1e9) - (a[S.indSort] ?? -1e9)) || b.n - a.n);
-    $("#sc-count").innerHTML = `${G.length} ${L.toLowerCase()} groups from ${rows.length.toLocaleString()} companies · medians · group by
-      <select id="sc-lvl">${["Sector", "Industry", "Sub-industry"].map(x => `<option ${x === L ? "selected" : ""}>${x}</option>`).join("")}</select> · click a column to rank, a row to see its companies`;
-    const head = [["g", L, ""], ["n", "Companies", "r"], ["score", "Median improve score", "r"], ["roce", "Median ROCE %", "r"], ["roe", "Median ROE %", "r"], ["opm", "Median OPM %", "r"],
-      ["sales", "Median sales CAGR 3Y %", "r"], ["profit", "Median profit CAGR 3Y %", "r"], ["imp", "Score ≥ 4", "r"], ["all", "All improving", "r"], ["best", "Best company", ""]];
-    $("#sc-head").innerHTML = `<tr>${head.map(([key, t, cl]) => `<th class="${cl}" ${metric[key] || key === "n" || key === "imp" || key === "all" ? `data-isort="${key}" style="cursor:pointer"` : ""}>${t}${S.indSort === key ? " ▼" : ""}</th>`).join("")}</tr>`;
-    const f = x => x == null ? `<span class="muted">—</span>` : Number(x).toLocaleString("en-IN", { maximumFractionDigits: 1 });
-    $("#sc-body").innerHTML = G.map(x => `<tr class="click" data-g="${esc(x.g)}"><td><b>${esc(x.g)}</b></td><td class="r num">${x.n}</td><td class="r num">${f(x.score)}</td>
-      <td class="r num ${x.roce >= 15 ? "hot-g" : x.roce < 0 ? "hot-r" : ""}">${f(x.roce)}</td><td class="r num ${x.roe >= 15 ? "hot-g" : x.roe < 0 ? "hot-r" : ""}">${f(x.roe)}</td><td class="r num">${f(x.opm)}</td>
-      <td class="r num ${x.sales >= 15 ? "hot-g" : x.sales < 0 ? "hot-r" : ""}">${f(x.sales)}</td><td class="r num ${x.profit >= 15 ? "hot-g" : x.profit < 0 ? "hot-r" : ""}">${f(x.profit)}</td>
-      <td class="r num">${x.imp}</td><td class="r num">${x.all || ""}</td><td><a data-best="${esc(x.best[0])}">${esc(x.best[0])}</a></td></tr>`).join("");
+    const L = GROUPS.includes(S.indLevel) ? S.indLevel : "Sub-industry", rows = filtered();
+    const order = L === "Market Cap Category" ? g => SC_CAPS.indexOf(g.g) : null;
+    const G = groupRows(rows, L).sort((a, b) => order ? order(a) - order(b) : ((b[S.indSort] ?? -1e9) - (a[S.indSort] ?? -1e9)) || b.n - a.n);
+    $("#sc-count").innerHTML = `${G.length} groups from <b>${rows.length.toLocaleString()}</b> companies${scFilterText()} · medians (market cap: total) · group by
+      <select id="sc-lvl">${GROUPS.map(x => `<option ${x === L ? "selected" : ""}>${x}</option>`).join("")}</select> · click a column to rank, a row to list its companies`;
+    $("#sc-head").innerHTML = `<tr><th>${esc(L)}</th>${GM().map(([key, t]) => `<th class="r" data-isort="${key}" style="cursor:pointer">${t}${S.indSort === key ? " ▼" : ""}</th>`).join("")}<th>Best company</th></tr>`;
+    $("#sc-body").innerHTML = G.map(x => `<tr class="click" data-g="${esc(x.g)}"><td><b>${esc(x.g)}</b></td>${GM().map(([key, , c]) =>
+      key === "n" ? `<td class="r num">${x.n}</td>` : key === "mcap" ? `<td class="r num">${scMoney(k, x.mcap)}</td>` : x[key] == null ? `<td class="r muted">—</td>` : scCell(k, c, x[key])).join("")}
+      <td><a data-best="${esc(x.best[0])}">${esc(x.best[0])}</a></td></tr>`).join("");
     $("#sc-more").innerHTML = "";
     $("#sc-lvl").onchange = e => { S.indLevel = e.target.value; draw(); };
     document.querySelectorAll("[data-isort]").forEach(h => h.onclick = () => { S.indSort = h.dataset.isort; draw(); });
     document.querySelectorAll("#sc-body [data-g]").forEach(tr => tr.onclick = e => {
       if (e.target.dataset.best) { location.hash = `#/co/${k.toUpperCase()}/${encodeURIComponent(e.target.dataset.best)}`; return; }
-      S.ind = { level: L, value: tr.dataset.g }; S.view = "overview"; S.limit = 150; draw(); });
+      const g = tr.dataset.g;
+      if (L === "Market Cap Category") S.cap = g; else if (L === "Theme") S.theme = g; else S.ind = { level: L, value: g };
+      S.view = "key"; S.limit = 150; scSyncSelects(); draw(); });
+    window._scGroups = () => ({ L, G });
   };
+  const scSyncSelects = () => { const c = $("#sc-cap"); if (c) c.value = S.cap; const th = $("#sc-theme"); if (th) th.value = S.theme; };
   document.querySelectorAll("[data-indsel]").forEach(sel => sel.onchange = () => {
     const c = sel.dataset.indsel; S.ind = sel.value ? { level: c, value: sel.value } : null; S.limit = 150; draw(); });
   const counts = () => SC_PRESETS[k].forEach(([c]) => { const el = document.querySelector(`[data-n="${CSS.escape(c)}"]`);
@@ -153,10 +221,39 @@ async function screenerPage(k) {
   $("#sc-q").oninput = debounce(e => { S.q = e.target.value; S.limit = 150; draw(); }, 120);
   document.querySelectorAll("[data-min],[data-max]").forEach(inp => inp.oninput = debounce(e => {
     const t = e.target; if (t.dataset.min) S.min[t.dataset.min] = t.value.trim(); else S.max[t.dataset.max] = t.value.trim(); S.limit = 150; draw(); }, 200));
+  $("#sc-cap").onchange = e => { S.cap = e.target.value; S.limit = 150; draw(); };
+  if ($("#sc-theme")) $("#sc-theme").onchange = e => { S.theme = e.target.value; S.limit = 150; draw(); };
+  // downloads: the companies in view (key measures and tags first, then every other column); Excel adds the list's
+  // medians and the same list grouped by industry / cap / theme
+  const exportCols = () => { const front = ["Symbol", "Name", "Macro Sector", "Sector", "Industry", "Sub-industry", "Theme", "Market Cap Rank", ...SC_KEY[k]].filter(c => ix[c] != null);
+    return [...new Set(front.concat(T.cols))]; };
+  const fname = ext => `screener_${k}${scFilterText().replace(/<[^>]+>/g, "").replace(/^ in /, "_").replace(/[^A-Za-z0-9]+/g, "_").replace(/_+$/, "")}.${ext}`;
+  const listRows = () => { const cols = exportCols(); return [cols, ...filtered().map(r => cols.map(c => val(r, c) ?? ""))]; };
+  const groupTable = L => { const G = groupRows(filtered(), L); const gm = GM();
+    return [[L, ...gm.map(x => x[1]), "Best company"], ...G.map(x => [x.g, ...gm.map(([key]) => x[key] ?? ""), x.best[0]])]; };
   $("#sc-csv").onclick = () => {
-    const { list } = window._scList(), q = v => v == null ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
-    const blob = new Blob([[T.cols.map(q).join(","), ...list.map(r => r.map(q).join(","))].join("\n")], { type: "text/csv" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `screener_${k}${S.preset ? "_" + S.preset.replace(/\W+/g, "_") : ""}.csv`; a.click();
+    const rows = S.view === "industries" ? groupTable(GROUPS.includes(S.indLevel) ? S.indLevel : "Sub-industry") : listRows();
+    const q = v => v == null ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+    const blob = new Blob(["\ufeff" + rows.map(r => r.map(q).join(",")).join("\n")], { type: "text/csv" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname("csv"); a.click();
+  };
+  $("#sc-xlsx").onclick = async () => {
+    const btn = $("#sc-xlsx"); btn.textContent = "Preparing…";
+    try {
+      await loadXLSX();
+      const wb = XLSX.utils.book_new(), list = filtered(), cols = SC_KEY[k].filter(c => ix[c] != null);
+      const company = XLSX.utils.aoa_to_sheet(listRows()); company["!freeze"] = { xSplit: 2, ySplit: 1 };
+      const summary = [["Measure", "Median", "Total (money)", "Companies with a value"], ...cols.filter(c => c !== "Market Cap Category").map(c => {
+        const nums = list.map(r => val(r, c)).filter(x => typeof x === "number");
+        return [c, SC_MONEY[k](c) ? "" : scMedian(nums) ?? "", SC_MONEY[k](c) ? nums.reduce((s, x) => s + x, 0) : "", nums.length]; }),
+        [], ["Companies", list.length], ["Filter", scFilterText().replace(/<[^>]+>/g, "").replace(/^ in /, "") || "all"], ["Market cap category", SC_CAP_RULE[k]],
+        ["PEG", "P/E ÷ 3-year profit CAGR"], ["Money", k === "in" ? "₹ crore" : "US$"], ["Data", `sheet '${T.tab}' read ${T.read}`]];
+      XLSX.utils.book_append_sheet(wb, company, "Companies");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), "Summary");
+      GROUPS.forEach(L => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(groupTable(L)), ("By " + L.replace("Market Cap Category", "market cap")).slice(0, 31)));
+      XLSX.writeFile(wb, fname("xlsx"));
+    } catch (e) { alert(e.message); }
+    btn.textContent = "Excel";
   };
   counts(); draw();
 }
