@@ -21,7 +21,9 @@ async function companyPage(mkt, sym) {
   const name = (ok(v("Name")) ? v("Name") : (meta && meta[1])) || sym;
   const tags = ["Sector", "Industry", "Sub-industry"].map(c => [c, ok(v(c)) ? v(c) : (c === "Sector" && meta ? meta[3] : "")]).filter(x => x[1]);
   const naSpan = x => `<span class="na" title="${esc(String(x).replace(/^n\/a:\s*/, ""))}">n/a</span>`;
-  const show = (c) => { const x = v(c); if (x == null || x === "") return `<span class="muted">—</span>`;
+  const show = (c) => { const x = v(c); if ((x == null || x === "") && SC_FLAG(c)) return `<span class="muted">no</span>`;
+    if (x === "YES") return `<span class="yes">✓ yes</span>`;
+    if (x == null || x === "") return `<span class="muted">—</span>`;
     if (typeof x === "string" && x.startsWith("n/a")) return naSpan(x);
     if (typeof x !== "number") return esc(x);
     return SC_MONEY[k](c) ? scMoney(k, x) : Number(x).toLocaleString("en-IN", { maximumFractionDigits: 2 }); };
@@ -34,6 +36,7 @@ async function companyPage(mkt, sym) {
   const tv = (mkt === "IN" ? "NSE:" : "") + sym.replace(/-/g, ".");
   const scTfs = ["weekly", "daily"].filter(tf => sc[tf]), chartTfs = ["daily", "weekly"].filter(tf => co && co.chart && co.chart[tf]);
   const inScan = scTfs.length > 0;
+  const allTfs = ["weekly", "daily"].filter(tf => sc[tf] || (co && co.chart && co.chart[tf]));   // every timeframe with a chart
   const RRG_WORD = { LEAD: "strong and still gaining against the index", WEAK: "strong but losing pace", LAG: "weak and still losing", IMPR: "weak but gaining pace" };
 
   view.innerHTML = `
@@ -52,7 +55,7 @@ async function companyPage(mkt, sym) {
   </div>
   <div class="grid g2 co-snap">
     ${card(inScan ? `Pattern scanner · ${brk ? `<span class="pos">▲ ${brk} breakout${brk > 1 ? "s" : ""}: in momentum</span>` : `<span class="muted">pattern forming, no breakout yet</span>`}` : `Pattern scanner · <span class="muted">not flagged today</span>`,
-      (scTfs.length || chartTfs.length) ? `<div class="seg" id="co-tf">${(scTfs.length ? scTfs : chartTfs).map(tf => `<button data-tf="${tf}">${tf === "daily" ? "Daily" : "Weekly"}${sc[tf] ? ` · ${sc[tf].p.length} pattern${sc[tf].p.length > 1 ? "s" : ""}` : ""}</button>`).join("")}</div>
+      (scTfs.length || chartTfs.length) ? `<div class="seg" id="co-tf">${allTfs.map(tf => `<button data-tf="${tf}">${tf === "daily" ? "Daily" : "Weekly"}${sc[tf] ? ` · ${sc[tf].p.length} pattern${sc[tf].p.length > 1 ? "s" : ""}` : " · no pattern"}</button>`).join("")}</div>
         <div class="chips" id="co-chips" style="margin-top:8px"></div><canvas class="cv co-main" style="margin-top:6px"></canvas>
         <details id="co-pdet" ${inScan ? "" : "hidden"}><summary class="small muted" style="cursor:pointer;margin-top:6px">What the scanner found</summary><ul class="plist" id="co-plist"></ul></details>`
       : `<div class="muted small">No price history in the scanner for ${esc(sym)} (it covers ${mkt === "IN" ? "the Nifty 750 and recent IPOs" : "the Russell 3000"}).</div>`,
@@ -97,14 +100,15 @@ async function companyPage(mkt, sym) {
       document.querySelectorAll("#co-tf button").forEach(b => b.classList.toggle("on", b.dataset.tf === tf));
       const r = sc[tf] || (co.chart && co.chart[tf]); if (!r) return;
       $("#co-chips").innerHTML = sc[tf] ? sc[tf].p.map(p => `<span class="chip${p[1] ? " brk" : ""}">${p[1] ? "▲ " : ""}${esc(p[0])}</span>`).join("")
-        + `<span class="tiny muted" style="margin-left:6px">confidence ${sc[tf].conf.toFixed(2)}${sc[tf].level ? ` · breakout level ${sc[tf].level}` : ""}</span>` : "";
+        + `<span class="tiny muted" style="margin-left:6px">confidence ${sc[tf].conf.toFixed(2)}${sc[tf].level ? ` · breakout level ${sc[tf].level}` : ""}</span>` : `<span class="tiny muted">No ${tf} pattern: plain price chart</span>`;
+      $("#co-pdet").hidden = !sc[tf];
       const ch = await chartFile(tf, r.f).catch(() => null); if (!ch) return;
       drawCandles(mainCv, { level: sc[tf] ? r.level : null, hi52: r.hi52 }, ch);
       if (sc[tf]) { const det = Object.fromEntries(ch.d || []);
         $("#co-plist").innerHTML = r.p.map(p => `<li><span class="pn">${p[1] ? "▲ " : ""}${esc(p[0])}</span> <span class="conf">(${p[2].toFixed(2)})</span><br><span class="muted small">${esc(det[p[0]] || "")}</span></li>`).join(""); }
     };
     document.querySelectorAll("#co-tf button").forEach(b => b.onclick = () => pick(b.dataset.tf));
-    const first = document.querySelector("#co-tf button"); if (first) pick(first.dataset.tf);
+    const first = scTfs[0] || allTfs[0]; if (first) pick(first);      // open on a timeframe with a pattern
   }
 
   // industry peers: same sub-industry (else industry), ranked
