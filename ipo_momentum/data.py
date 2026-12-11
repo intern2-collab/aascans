@@ -118,18 +118,50 @@ def get_history(symbol: str, suffix: str = ".NS", rng: str = "3y",
     return df, ld
 
 
+# Exchange sessions: a bar dated "today" (exchange time) fetched before this local time is still
+# trading - its close, high/low and volume are partial. (zone, finished-after hour, minute)
+_SESSION_END = {
+    ".NS": ("Asia/Kolkata", 15, 45),        # NSE closes 15:30 IST
+    ".BO": ("Asia/Kolkata", 15, 45),
+    "": ("America/New_York", 16, 15),       # NYSE / Nasdaq close 16:00 ET
+}
+
+
+def drop_unfinished_bar(df: pd.DataFrame, suffix: str = ".NS", now: dt.datetime = None) -> pd.DataFrame:
+    """Drop the last daily bar if it is dated today in the exchange's time zone and the session has
+    not ended yet (Yahoo serves the running session as a daily bar). `now` is for tests."""
+    if df is None or not len(df):
+        return df
+    zone, hh, mm = _SESSION_END.get(suffix, _SESSION_END[""])
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(zone)
+    except Exception:                                   # no tz database: fixed offsets (no US DST)
+        tz = dt.timezone(dt.timedelta(hours=5, minutes=30) if zone == "Asia/Kolkata" else dt.timedelta(hours=-5))
+    local = (now.astimezone(tz) if now is not None and now.tzinfo else
+             now.replace(tzinfo=tz) if now is not None else dt.datetime.now(tz))
+    last = pd.Timestamp(df.index[-1]).date()
+    if last >= local.date() and (local.hour, local.minute) < (hh, mm):
+        return df.iloc[:-1]
+    return df
+
+
 def build_price_panel(symbols: list[str], suffix: str = ".NS", rng: str = "3y",
                       refresh: bool = False, pause: float = 0.6,
-                      verbose: bool = True, max_age_hours: float = None) -> tuple[pd.DataFrame, dict]:
+                      verbose: bool = True, max_age_hours: float = None,
+                      drop_partial: bool = True) -> tuple[pd.DataFrame, dict]:
     """
     Fetch all symbols and return:
       - panel: DataFrame of adjusted close, columns = symbols, index = dates
       - meta:  {symbol: {"listing_date": date, "df": full ohlcv df}}
     refresh=True re-fetches all; max_age_hours re-fetches only stale caches.
+    drop_partial=True drops today's bar while the exchange session is still running.
     """
     closes, meta = {}, {}
     for i, s in enumerate(symbols):
         df, ld = get_history(s, suffix=suffix, rng=rng, refresh=refresh, max_age_hours=max_age_hours)
+        if drop_partial and df is not None:
+            df = drop_unfinished_bar(df, ".NS" if s.endswith(".NS") else ".BO" if s.endswith(".BO") else suffix)
         if df is not None and len(df) > 5:
             closes[s] = df["adjclose"]
             meta[s] = {"listing_date": ld, "df": df}

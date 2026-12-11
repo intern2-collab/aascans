@@ -32,7 +32,8 @@ async function companyPage(mkt, sym) {
   const flags = ["ROCE", "ROE", "OPM", "Sales", "Profit"].filter(m => v(`${m} Improving`) === "YES");
   if (mkt === "IN" && v("FII Up QoQ") === "YES") flags.push("FII (QoQ)");
   if (mkt === "US" && v("Inst Improving") === "YES") flags.push("Institutions");
-  const own = mkt === "IN" ? [["Promoter %", "Promoter"], ["Promoter Chg QoQ", "Promoter Δ QoQ"], ["FII Chg QoQ", "FII Δ QoQ"], ["DII Chg QoQ", "DII Δ QoQ"]] : [["Inst Own %", "Institutions"], ["Inst Chg QoQ", "Inst Δ QoQ"]];
+  const own = mkt === "IN" ? [["Promoter %", "Promoter %"], ["Promoter Chg QoQ", "Promoter Δ QoQ"], ["Promoter Chg YoY", "Promoter Δ YoY"], ["FII Chg QoQ", "FII Δ QoQ"], ["FII Chg YoY", "FII Δ YoY"],
+    ["DII Chg QoQ", "DII Δ QoQ"], ["DII Chg YoY", "DII Δ YoY"]] : [["Inst Own %", "Institutions %"], ["Inst Chg QoQ", "Inst Δ QoQ"], ["Inst Chg YoY", "Inst Δ YoY"]];
   const tv = (mkt === "IN" ? "NSE:" : "") + sym.replace(/-/g, ".");
   const scTfs = ["weekly", "daily"].filter(tf => sc[tf]), chartTfs = ["daily", "weekly"].filter(tf => co && co.chart && co.chart[tf]);
   const inScan = scTfs.length > 0;
@@ -135,7 +136,7 @@ async function companyPage(mkt, sym) {
   // rotation chart: the company's 6-week tail; its industry's other companies as grey dots (loaded after the page shows)
   if (rr && window.echarts) {
     const q = { LEAD: css("--ok"), WEAK: css("--amber"), IMPR: css("--brand2"), LAG: css("--red") };
-    const pts = (rr.t || []).concat([{ value: [rr.x, rr.y], itemStyle: { borderColor: "#fff", borderWidth: 2 } }]);
+    const pts = (rr.t || []).filter(p => Array.isArray(p) && p[0] != null && p[1] != null).concat([{ value: [rr.x, rr.y], itemStyle: { borderColor: "#fff", borderWidth: 2 } }]);
     const xy = p => (Array.isArray(p) ? p : p.value);
     // each axis sized to the stock's own tail, so a stock far from the centre still shows its path clearly
     const sx = Math.ceil(Math.max(10, ...pts.map(p => Math.abs(xy(p)[0]))) * 1.4), sy = Math.ceil(Math.max(10, ...pts.map(p => Math.abs(xy(p)[1]))) * 1.4), span = 1e6;

@@ -172,7 +172,8 @@ def main():
     fresh = a.cache_hours <= 0
     print(f"[{dt.datetime.now():%H:%M:%S}] fetching {len(syms)} symbols ({scope}, {a.rng}, "
           f"{'fresh' if fresh else f'cache<{a.cache_hours}h'}) ...", flush=True)
-    _, meta = build_price_panel(syms, rng=a.rng, pause=a.pause, verbose=False,
+    # India keeps today's running bar: the hourly market-hours runs are meant to show the provisional picture
+    _, meta = build_price_panel(syms, rng=a.rng, pause=a.pause, verbose=False, drop_partial=False,
                                 refresh=fresh, max_age_hours=(None if fresh else a.cache_hours))
     print(f"  got price data for {len(meta)}/{len(syms)} Indian symbols", flush=True)
 

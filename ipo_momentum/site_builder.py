@@ -22,8 +22,11 @@ def _overlays(src: pd.DataFrame, n: int, tf: str):
     """Return (candles, ema50, ema200, vol, hi52) for the last n bars.
 
     EMAs are computed over the FULL history (so a 200-EMA is meaningful even
-    though only the last n bars are drawn), then sliced to the window. The
-    52-week high is the highest high over the last year (252 daily / 52 weekly).
+    though only the last n bars are drawn), then sliced to the window. A point
+    is emitted only once the EMA has at least `span` bars behind it; before that
+    it is None (null in JSON, skipped by the chart) - a 2-year fetch has ~104
+    weekly bars, too few for a 200-week EMA. The 52-week high is the highest
+    high over the last year (252 daily / 52 weekly).
     """
     d = pv.ohlc(src)                      # open/high/low/close/volume, numeric
     if not len(d):
@@ -31,6 +34,9 @@ def _overlays(src: pd.DataFrame, n: int, tf: str):
     close = d["close"].astype(float)
     e50_full = close.ewm(span=50, adjust=False).mean()
     e200_full = close.ewm(span=200, adjust=False).mean()
+    pos = pd.Series(np.arange(1, len(close) + 1), index=close.index)   # bars of history up to each point
+    e50_full = e50_full.where(pos >= 50)
+    e200_full = e200_full.where(pos >= 200)
     hi_win = 52 if tf == "weekly" else 252
     hi52 = float(d["high"].tail(hi_win).max())
 
@@ -46,11 +52,20 @@ def _overlays(src: pd.DataFrame, n: int, tf: str):
         ms = int(pd.Timestamp(idx[i]).timestamp() * 1000)
         candles.append([ms, round(float(r["open"]), 2), round(float(r["high"]), 2),
                         round(float(r["low"]), 2), round(float(r["close"]), 2)])
-        ema50.append(round(float(e50.iloc[i]), 2))
-        ema200.append(round(float(e200.iloc[i]), 2))
+        ema50.append(round(float(e50.iloc[i]), 2) if pd.notna(e50.iloc[i]) else None)
+        ema200.append(round(float(e200.iloc[i]), 2) if pd.notna(e200.iloc[i]) else None)
         v = r.get("volume", 0)
         vol.append(int(float(v)) if pd.notna(v) else 0)
     return candles, ema50, ema200, vol, round(hi52, 2)
+
+
+def _trigger_level(hits: list):
+    """Breakout level shown for a stock: the trigger price of its highest-confidence breakout pattern,
+    else of its highest-confidence pattern that has one (None if no pattern carries a trigger)."""
+    with_t = [h for h in hits if h.get("trigger")]
+    brk = [h for h in with_t if h.get("status") == "breakout"]
+    pick = max(brk or with_t, key=lambda h: h["confidence"], default=None)
+    return float(pick["trigger"]) if pick else None
 
 
 def _rows_for(meta: dict, companies: dict, tf: str, market: dict = None) -> list:
@@ -67,7 +82,8 @@ def _rows_for(meta: dict, companies: dict, tf: str, market: dict = None) -> list
         if len(d) < 6:
             continue
         window = d["high"].values[-12:-2]
-        level = float(np.max(window)) if len(window) else float(d["high"].iloc[-1])
+        recent_high = float(np.max(window)) if len(window) else float(d["high"].iloc[-1])
+        level = _trigger_level(hits)
         candles, ema50, ema200, vol, hi52 = _overlays(src, n_bars, tf)
         mkt = market.get(sym, "IN")               # "IN", "US" (S&P 500), or "US2" (Russell-only)
         rows.append({
@@ -78,10 +94,12 @@ def _rows_for(meta: dict, companies: dict, tf: str, market: dict = None) -> list
             "last": round(float(d["close"].iloc[-1]), 2),
             "brk": int(sum(1 for h in hits if h.get("status") == "breakout")),
             "conf": round(max(h["confidence"] for h in hits), 2),
-            "level": round(level, 2),
+            "level": round(level, 2) if level is not None else None,   # the lead pattern's own trigger price
+            "recent_high": round(recent_high, 2),  # highest high of bars [-12:-2] (the old 'level')
             "hi52": hi52,                          # 52-week high
             "patterns": [{"name": h["pattern"], "status": h.get("status", ""),
-                          "detail": h["detail"], "conf": h["confidence"]} for h in hits],
+                          "detail": h["detail"], "conf": h["confidence"],
+                          "trigger": h.get("trigger")} for h in hits],
             "candles": candles,
             "ema50": ema50,                        # 50-period EMA, aligned to candles
             "ema200": ema200,                      # 200-period EMA, aligned to candles

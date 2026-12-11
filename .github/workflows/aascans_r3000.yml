@@ -1,10 +1,11 @@
 name: AASCANS Russell-3000 (daily)
 
 # Scans the Russell 3000 (ex-S&P 500) once a day after the US close; the site merges it with the hourly India +
-# S&P 500 feed. 21:30 UTC is after the US cash close. Weekdays only.
+# S&P 500 feed. 22:30 UTC is 17:30 ET in winter / 18:30 in summer: well after the 16:00 ET close, so Yahoo's
+# daily bar is final even when GitHub starts the cron late. Weekdays only (Mon-Fri US sessions).
 on:
   schedule:
-    - cron: "30 21 * * 1-5"
+    - cron: "30 22 * * 1-5"
   workflow_dispatch: {}
 
 permissions:

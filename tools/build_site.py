@@ -83,8 +83,10 @@ def company_files(out: Path, scans: dict, plain: dict | None = None) -> dict:
     co: dict[str, dict] = {}
     index: dict[str, list] = {}
 
+    # Keyed by the file id, so class shares spelled BRK.B (rotation, screener) and BRK-B (Yahoo, scanner) are one
+    # company with one file and one search entry; the first spelling seen (the rotation/screener one) is kept.
     def entry(mkt, sym):
-        return co.setdefault(f"{mkt}_{sym}", {"s": sym, "m": mkt})
+        return co.setdefault(_id(mkt, sym), {"s": sym, "m": mkt})
 
     meta = {}
     for key, mkt in (("in", "IN"), ("us", "US")):
@@ -95,7 +97,7 @@ def company_files(out: Path, scans: dict, plain: dict | None = None) -> dict:
         meta[mkt] = {"as_of": T.get("as_of"), "bench": T.get("bench"), "tail_dates": T.get("tail_dates")}
         for r in T.get("rows", []):
             entry(mkt, r["s"])["rrg"] = {k: r.get(k) for k in ("q", "pq", "x", "y", "sc", "r1m", "r1y", "t", "g", "u")}
-            index[f"{mkt}_{r['s']}"] = [r["s"], r.get("n") or "", mkt, r.get("g") or "", "", ""]
+            index[_id(mkt, r["s"])] = [r["s"], r.get("n") or "", mkt, r.get("g") or "", "", ""]
     for key, mkt in (("in", "IN"), ("us", "US")):
         p = scr / f"{key}.json"
         if not p.exists():
@@ -106,15 +108,19 @@ def company_files(out: Path, scans: dict, plain: dict | None = None) -> dict:
         clean = lambda v: "" if v is None or (isinstance(v, str) and v.startswith("n/a")) else str(v)
         for r in T["rows"]:
             sym = str(r[0])
-            old = index.get(f"{mkt}_{sym}", [sym, "", mkt, "", "", ""])
-            index[f"{mkt}_{sym}"] = [sym, clean(val(r, "Name")) or old[1], mkt, clean(val(r, "Sector")) or old[3],
+            old = index.get(_id(mkt, sym), [sym, "", mkt, "", "", ""])
+            index[_id(mkt, sym)] = [sym, clean(val(r, "Name")) or old[1], mkt, clean(val(r, "Sector")) or old[3],
                                     clean(val(r, "Industry")), clean(val(r, "Sub-industry"))]
             entry(mkt, sym)
     for tf, rows in scans.items():
         for r in rows:
             mkt = "IN" if r["m"] == "IN" else "US"
-            entry(mkt, r["s"]).setdefault("scans", {})[tf] = {k: r[k] for k in ("p", "conf", "brk", "level", "hi52", "f", "cur", "last")}
-            index.setdefault(f"{mkt}_{r['s']}", [r["s"], r.get("n") or "", mkt, "", "", ""])
+            e = entry(mkt, r["s"])
+            r["s"] = e["s"]                                     # one spelling site-wide (BRK-B -> BRK.B), so links match
+            e.setdefault("scans", {})[tf] = {k: r[k] for k in ("p", "conf", "brk", "level", "hi52", "f", "cur", "last")}
+            index.setdefault(_id(mkt, r["s"]), [r["s"], r.get("n") or "", mkt, "", "", ""])
+            if not r.get("n"):                                  # the scan feed carries no names: take the index's
+                r["n"] = index[_id(mkt, r["s"])][1]
     for tf, rows in (plain or {}).items():
         for r in rows:
             mkt = "IN" if r["m"] == "IN" else "US"
@@ -153,6 +159,8 @@ def main():
     scans = meta.pop("_rows", {})
     plain = meta.pop("_plain", {})
     meta.update(company_files(out, scans, plain))
+    for tf, rows in scans.items():                                  # rewrite the lists: company_files filled in names
+        meta["bytes"][tf] = _write(out / "data" / "scans" / f"{tf}.json", rows)
     _write(out / "data" / "meta.json", meta)
     (out / "_headers").write_text(                                  # Cloudflare Pages: cache rules
         "/data/*\n  Cache-Control: public, max-age=300\n"

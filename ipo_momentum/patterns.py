@@ -12,6 +12,7 @@ Each detector returns None or:
 status in {"breakout","forming"}. detect_patterns() runs them all on one stock.
 """
 from __future__ import annotations
+import re
 import numpy as np
 import pandas as pd
 
@@ -97,7 +98,7 @@ def high_tight_flag(d, piv, hi, lo) -> dict | None:
            f"breakout level {high_p:.1f} — {tag}"
            + (f"; {note}" if note else ""))
     return {"pattern": "High Tight Flag", "status": st, "detail": det,
-            "confidence": _clip(conf), "target": round(high_p + (high_p - low_p), 1)}
+            "confidence": _clip(conf), "target": round(high_p + (high_p - low_p), 1), "trigger": round(high_p, 2)}
 
 
 # ------------------------------------------------------------------ 2. Channel
@@ -134,7 +135,7 @@ def channel_breakout(d, piv, hi, lo) -> dict | None:
            f"close {'above' if st=='breakout' else 'near'} resistance {res:.1f}"
            f" on {vm:.1f}x vol — {tag}" + (f"; {note}" if note else ""))
     return {"pattern": "Channel Breakout", "status": st, "detail": det,
-            "confidence": _clip(conf), "target": round(res + (res - sup), 1)}
+            "confidence": _clip(conf), "target": round(res + (res - sup), 1), "trigger": round(res, 2)}
 
 
 # ------------------------------------------------------------------ 3. Asc. tri
@@ -167,7 +168,7 @@ def ascending_triangle(d, piv, hi, lo) -> dict | None:
            f"{lp[0]:.1f}->{lp[-1]:.1f}; close {'above' if st=='breakout' else 'near'} "
            f"top on {vm:.1f}x vol — {tag}" + (f"; {note}" if note else ""))
     return {"pattern": "Ascending Triangle", "status": st, "detail": det,
-            "confidence": _clip(conf)}
+            "confidence": _clip(conf), "trigger": round(res, 2)}
 
 
 # ------------------------------------------------------------------ 4/5. Rounding + Cup
@@ -206,7 +207,7 @@ def rounding_bottom(d, piv, hi, lo) -> dict | None:
            f"{len(bw['seg'])}d, rim {bw['left_rim']:.1f} — {tag}"
            + (f"; {note}" if note else ""))
     return {"pattern": "Rounding Bottom", "status": st, "detail": det,
-            "confidence": _clip(conf)}
+            "confidence": _clip(conf), "trigger": round(bw["left_rim"], 2)}
 
 
 def cup_with_handle(d, piv, hi, lo) -> dict | None:
@@ -253,7 +254,7 @@ def cup_with_handle(d, piv, hi, lo) -> dict | None:
            f"handle {handle_dd:.0f}% — {tag}" + (f"; {note}" if note else ""))
     return {"pattern": "Cup with Handle", "status": st, "detail": det,
             "confidence": _clip(conf),
-            "target": round(right["price"] + (right["price"] - bottom["price"]), 1)}
+            "target": round(right["price"] + (right["price"] - bottom["price"]), 1), "trigger": round(right["price"], 2)}
 
 
 # ------------------------------------------------------------------ 6. Double bottom
@@ -287,7 +288,7 @@ def double_bottom(d, piv, hi, lo) -> dict | None:
            f"confirmation — {tag}" + (f"; {note}" if note else ""))
     return {"pattern": "Double Bottom", "status": st, "detail": det,
             "confidence": _clip(conf),
-            "target": round(peak["price"] + (peak["price"] - min(L1["price"], L2["price"])), 1)}
+            "target": round(peak["price"] + (peak["price"] - min(L1["price"], L2["price"])), 1), "trigger": round(peak["price"], 2)}
 
 
 # ------------------------------------------------------------------ 7. Triple bottom
@@ -315,7 +316,7 @@ def triple_bottom(d, piv, hi, lo) -> dict | None:
     det = (f"three lows ~{np.mean(lows3):.1f} ({L1['price']:.1f}/{L2['price']:.1f}/"
            f"{L3['price']:.1f}); confirmation {conf_level:.1f} — {tag}"
            + (f"; {note}" if note else ""))
-    return {"pattern": "Triple Bottom", "status": st, "detail": det, "confidence": _clip(conf)}
+    return {"pattern": "Triple Bottom", "status": st, "detail": det, "confidence": _clip(conf), "trigger": round(conf_level, 2)}
 
 
 # ------------------------------------------------------------------ 8. Inverse H&S
@@ -359,7 +360,7 @@ def inverse_hs(d, piv, hi, lo) -> dict | None:
            f"R-shoulder {RS['price']:.1f}; neckline {neck:.1f} — {tag}"
            + (f"; {note}" if note else ""))
     return {"pattern": "Inverse Head & Shoulders", "status": st, "detail": det,
-            "confidence": _clip(conf)}
+            "confidence": _clip(conf), "trigger": round(neck, 2)}
 
 
 # ------------------------------------------------------------------ 9. Falling wedge
@@ -391,7 +392,7 @@ def falling_wedge(d, piv, hi, lo) -> dict | None:
     det = (f"two down-sloping lines converging over {span}d, "
            f"{len(Hs)+len(Ls)} touches; upper line {top_now:.1f} — {tag}"
            + (f"; {note}" if note else ""))
-    return {"pattern": "Falling Wedge", "status": st, "detail": det, "confidence": _clip(conf)}
+    return {"pattern": "Falling Wedge", "status": st, "detail": det, "confidence": _clip(conf), "trigger": round(float(top_now), 2)}
 
 
 # ------------------------------------------------------------------ 10. Flag
@@ -427,7 +428,7 @@ def flag(d, piv, hi, lo) -> dict | None:
     conf = 0.5 + cb
     det = (f"pole +{pole_rise:.0f}% then {fl}d tight flag ({frange:.0f}% range); "
            f"breakout above {flag_high:.1f}" + (f"; {note}" if note else ""))
-    return {"pattern": "Flag", "status": st, "detail": det, "confidence": _clip(conf)}
+    return {"pattern": "Flag", "status": st, "detail": det, "confidence": _clip(conf), "trigger": round(flag_high, 2)}
 
 
 # ------------------------------------------------------------------ candle: tail
@@ -479,7 +480,7 @@ def pennant(d, piv, hi, lo) -> dict | None:
             return {"pattern": "Pennant", "status": st,
                     "detail": f"pole +{pr:.0f}% then {fl}-bar converging pennant; "
                               f"breakout above {ph:.1f}" + (f"; {note}" if note else ""),
-                    "confidence": _clip(0.5 + cb)}
+                    "confidence": _clip(0.5 + cb), "trigger": round(ph, 2)}
     return None
 
 
@@ -506,7 +507,7 @@ def symmetric_triangle(d, piv, hi, lo) -> dict | None:
     return {"pattern": "Symmetrical Triangle", "status": st,
             "detail": f"lower highs + higher lows converging over {span} bars; "
                       f"breakout above {top_now:.1f}" + (f"; {note}" if note else ""),
-            "confidence": _clip(0.5 + cb)}
+            "confidence": _clip(0.5 + cb), "trigger": round(float(top_now), 2)}
 
 
 # ------------------------------------------------------------------ 13. Pipe bottom (weekly)
@@ -536,7 +537,7 @@ def pipe_bottom(d, piv, hi, lo) -> dict | None:
                 return {"pattern": "Pipe Bottom", "status": "breakout",
                         "detail": f"two adjacent down-spikes {depth:.0f}% below surroundings; "
                                   f"closed above pipe high {level:.1f}" + (f"; {note}" if note else ""),
-                        "confidence": _clip(0.55 + cb)}
+                        "confidence": _clip(0.55 + cb), "trigger": round(level, 2)}
     return None
 
 
@@ -565,7 +566,7 @@ def horn_bottom(d, piv, hi, lo) -> dict | None:
             return {"pattern": "Horn Bottom", "status": "breakout",
                     "detail": f"two down-spikes one bar apart {depth:.0f}% below surroundings; "
                               f"closed above {level:.1f}" + (f"; {note}" if note else ""),
-                    "confidence": _clip(0.55 + cb)}
+                    "confidence": _clip(0.55 + cb), "trigger": round(level, 2)}
     return None
 
 
@@ -591,7 +592,7 @@ def three_rising_valleys(d, piv, hi, lo) -> dict | None:
     return {"pattern": "Three Rising Valleys", "status": st,
             "detail": f"three rising lows {L1['price']:.1f}<{L2['price']:.1f}<{L3['price']:.1f}; "
                       f"confirmation {level:.1f}" + (f"; {note}" if note else ""),
-            "confidence": _clip(0.55 + cb)}
+            "confidence": _clip(0.55 + cb), "trigger": round(level, 2)}
 
 
 # ------------------------------------------------------------------ 16. Bump-and-run bottom
@@ -618,7 +619,7 @@ def bump_run_bottom(d, piv, hi, lo) -> dict | None:
     return {"pattern": "Bump-and-Run Bottom", "status": st,
             "detail": f"rounded bottom breaking above the down-sloping lead-in line "
                       f"{line_now:.1f}" + (f"; {note}" if note else ""),
-            "confidence": _clip(0.4 + cb)}
+            "confidence": _clip(0.4 + cb), "trigger": round(float(line_now), 2)}
 
 
 # ------------------------------------------------------------------ 17. Measured move up
@@ -647,7 +648,7 @@ def measured_move_up(d, piv, hi, lo) -> dict | None:
     return {"pattern": "Measured Move Up", "status": st,
             "detail": f"leg +{pv.pct(H1['price'], L1['price']):.0f}%, {retr:.0f}% retrace, "
                       f"second leg breaking {H1['price']:.1f}" + (f"; {note}" if note else ""),
-            "confidence": _clip(0.5 + cb)}
+            "confidence": _clip(0.5 + cb), "trigger": round(H1["price"], 2)}
 
 
 # ------------------------------------------------------------------ 18. Ascending scallop
@@ -678,8 +679,9 @@ def ascending_scallop(d, piv, hi, lo) -> dict | None:
         note, cb = pv.breakout_candle_note(d)
         return {"pattern": "Ascending Scallop", "status": "breakout",
                 "detail": f"J-shape: left peak {lh['price']:.1f}, {dip:.0f}% rounded dip "
-                          f"(fit R2={r2:.2f}), breakout to a higher high" + (f"; {note}" if note else ""),
-                "confidence": _clip(0.45 + cb)}
+                          f"(fit R2={r2:.2f}), breakout to a higher high above {lh['price'] * 1.01:.1f}"
+                          + (f"; {note}" if note else ""),
+                "confidence": _clip(0.45 + cb), "trigger": round(lh["price"] * 1.01, 2)}
     return None
 
 
@@ -698,8 +700,8 @@ def gap_up(d, piv, hi, lo) -> dict | None:
         if vm < 1.2:                                       # gaps that matter come on volume
             return None
         return {"pattern": "Gap Up", "status": "breakout",
-                "detail": f"{kind} up-gap +{gap:.1f}% on {vm:.1f}x volume, unfilled",
-                "confidence": _clip(0.5 + (0.15 if vm >= 1.5 else 0))}
+                "detail": f"{kind} up-gap +{gap:.1f}% above {high[-2]:.1f} on {vm:.1f}x volume, unfilled",
+                "confidence": _clip(0.5 + (0.15 if vm >= 1.5 else 0)), "trigger": round(float(high[-2]), 2)}
     return None
 
 
@@ -723,7 +725,7 @@ def diamond_bottom(d, piv, hi, lo) -> dict | None:
     return {"pattern": "Diamond Bottom", "status": st,
             "detail": f"broadened then narrowed (amp {a1:.1f}->{a2:.1f}->{a3:.1f}); "
                       f"breakout above {level:.1f}" + (f"; {note}" if note else ""),
-            "confidence": _clip(0.45 + cb)}
+            "confidence": _clip(0.45 + cb), "trigger": round(level, 2)}
 
 
 # ------------------------------------------------------------------ 21. Broadening bottom
@@ -747,7 +749,7 @@ def broadening_bottom(d, piv, hi, lo) -> dict | None:
             "detail": f"megaphone (higher highs {Hs[0]['price']:.1f}->{Hs[-1]['price']:.1f}, "
                       f"lower lows {Ls[0]['price']:.1f}->{Ls[-1]['price']:.1f}); "
                       f"breakout above {level:.1f}" + (f"; {note}" if note else ""),
-            "confidence": _clip(0.5 + cb)}
+            "confidence": _clip(0.5 + cb), "trigger": round(level, 2)}
 
 
 # ------------------------------------------------------------------ 22. Island reversal bottom
@@ -770,9 +772,9 @@ def island_bottom(d, piv, hi, lo) -> dict | None:
         return None
     note, cb = pv.breakout_candle_note(d)
     return {"pattern": "Island Reversal Bottom", "status": "breakout",
-            "detail": f"gap-down then gap-up ({up_i - down_i} bars apart) leaving an island — "
-                      f"bullish reversal" + (f"; {note}" if note else ""),
-            "confidence": _clip(0.5 + cb)}
+            "detail": f"gap-down then gap-up ({up_i - down_i} bars apart) leaving an island above "
+                      f"{high[up_i - 1]:.1f} — bullish reversal" + (f"; {note}" if note else ""),
+            "confidence": _clip(0.5 + cb), "trigger": round(float(high[up_i - 1]), 2)}
 
 
 _DETECTORS = [high_tight_flag, channel_breakout, ascending_triangle,
@@ -833,6 +835,9 @@ def detect_patterns(df: pd.DataFrame, timeframe: str = "daily") -> list:
         out = [h for h in out if h["pattern"] != "Broadening Bottom"]
     if "Rounding Bottom" in names or "Cup with Handle" in names:
         out = [h for h in out if h["pattern"] not in ("Bump-and-Run Bottom", "Ascending Scallop")]
+    if timeframe == "weekly":                    # detectors count bars as "Nd"; on weekly a bar is a week
+        for h in out:
+            h["detail"] = re.sub(r"\b(\d+)d\b", lambda m: f"{m.group(1)} wk", h["detail"])
     # breakouts first, then confidence
     out.sort(key=lambda h: (h.get("status") == "breakout", h["confidence"]), reverse=True)
     return out
