@@ -32,6 +32,9 @@ async function companyPage(mkt, sym) {
   if (mkt === "US" && v("Inst Improving") === "YES") flags.push("Institutions");
   const own = mkt === "IN" ? [["Promoter %", "Promoter"], ["Promoter Chg QoQ", "Promoter Δ QoQ"], ["FII Chg QoQ", "FII Δ QoQ"], ["DII Chg QoQ", "DII Δ QoQ"]] : [["Inst Own %", "Institutions"], ["Inst Chg QoQ", "Inst Δ QoQ"]];
   const tv = (mkt === "IN" ? "NSE:" : "") + sym.replace(/-/g, ".");
+  const scTfs = ["weekly", "daily"].filter(tf => sc[tf]), chartTfs = ["daily", "weekly"].filter(tf => co && co.chart && co.chart[tf]);
+  const inScan = scTfs.length > 0;
+  const RRG_WORD = { LEAD: "strong and still gaining against the index", WEAK: "strong but losing pace", LAG: "weak and still losing", IMPR: "weak but gaining pace" };
 
   view.innerHTML = `
   <div class="co-head">
@@ -47,21 +50,22 @@ async function companyPage(mkt, sym) {
       ${flags.length ? `<div class="badge ok">↑ ${flags.join(" · ")}</div>` : ""}
     </div>
   </div>
+  <div class="grid g2 co-snap">
+    ${card(inScan ? `Pattern scanner · ${brk ? `<span class="pos">▲ ${brk} breakout${brk > 1 ? "s" : ""}: in momentum</span>` : `<span class="muted">pattern forming, no breakout yet</span>`}` : `Pattern scanner · <span class="muted">not flagged today</span>`,
+      (scTfs.length || chartTfs.length) ? `<div class="seg" id="co-tf">${(scTfs.length ? scTfs : chartTfs).map(tf => `<button data-tf="${tf}">${tf === "daily" ? "Daily" : "Weekly"}${sc[tf] ? ` · ${sc[tf].p.length} pattern${sc[tf].p.length > 1 ? "s" : ""}` : ""}</button>`).join("")}</div>
+        <div class="chips" id="co-chips" style="margin-top:8px"></div><canvas class="cv co-main" style="margin-top:6px"></canvas>
+        <details id="co-pdet" ${inScan ? "" : "hidden"}><summary class="small muted" style="cursor:pointer;margin-top:6px">What the scanner found</summary><ul class="plist" id="co-plist"></ul></details>`
+      : `<div class="muted small">No price history in the scanner for ${esc(sym)} (it covers ${mkt === "IN" ? "the Nifty 750 and recent IPOs" : "the Russell 3000"}).</div>`,
+      `<span id="co-psub">${inScan ? "The same chart as on Pattern scans" : "Price chart; the scanner found no pattern"}</span> · 50 / 200 EMA, volume · <a href="https://www.tradingview.com/chart/?symbol=${encodeURIComponent(tv)}" target="_blank" rel="noopener">TradingView ↗</a>`)}
+    ${card(rr ? `RRG now · ${pill(rr.q)} <span class="muted small">${esc(RRG_WORD[rr.q] || "")}</span>` : "RRG now",
+      rr ? chartBox("co-rrg") + `<div class="small" style="margin-top:6px">${esc(sym)} is <b>${esc(label(rr.q))}</b>${rr.pq && rr.pq !== rr.q ? `, moved from ${esc(label(rr.pq))} last week` : ", same quadrant as last week"} · RS-Ratio ${num(rr.x)} · RS-Momentum ${num(rr.y)} · score <span class="num ${sign(rr.sc)}">${num(rr.sc)}</span> · 1 month ${pctP(rr.r1m, 1)} · 1 year ${pctP(rr.r1y, 1)}</div><div class="tiny muted">Line = its last 6 weeks, big dot = this week; grey dots = other companies in its industry (those off the scale sit on the edge).</div>`
+         : `<div class="muted small">Not in the rotation table (needs 6 months of prices; funds are left out).</div>`,
+      rr && idx && idx.rrg[mkt] ? `Against the ${esc(idx.rrg[mkt].bench)}, weekly close ${esc(idx.rrg[mkt].as_of)}` : "")}
+  </div>
   ${row ? `<div class="grid kpis">${[["Market Cap (Cr)", "Market cap (₹ cr)"], ["Market Cap", "Market cap"], ["Price", "Price"], ["P/E", "P/E"], ["PEG", "PEG"], ["P/B", "P/B"], ["ROE %", "ROE %"], ["ROCE %", "ROCE %"],
       ["D/E", "Debt / equity"], ["Debt (Cr)", "Debt (₹ cr)"], ["Debt", "Debt"], ["OPM %", "Op. margin %"], ...own].filter(([c]) => ix[c] != null).map(([c, t]) => `<div class="kpi"><div class="tiny muted">${t}</div><div class="mid num">${show(c)}</div></div>`).join("")}</div>`
     : `<div class="note">No fundamentals for ${esc(sym)} in the screener (fund, recent listing or outside its list).</div>`}
 
-  <div class="section-title">Technicals</div>
-  <div class="grid g2">
-    ${card("Relative rotation" + (rr ? ` · ${pill(rr.q)}` : ""), rr ? chartBox("co-rrg") + `<div class="small muted" style="margin-top:6px">RSR ${num(rr.x)} · RSM ${num(rr.y)} · 1 month ${pctP(rr.r1m, 1)} · 1 year ${pctP(rr.r1y, 1)} · tail = last 6 weeks${rr.pq && rr.pq !== rr.q ? ` · was ${pill(rr.pq)} last week` : ""}. Grey dots: others in its industry.</div>` : `<div class="muted small">Not in the rotation table (no 6 months of prices, or a fund).</div>`,
-      rr && idx && idx.rrg[mkt] ? `Against the ${esc(idx.rrg[mkt].bench)}, weekly close ${esc(idx.rrg[mkt].as_of)}` : "")}
-    ${card("Price chart", (co && (co.chart || co.scans)) ? `<div class="seg" id="co-tf">${["daily", "weekly"].filter(tf => (co.scans && co.scans[tf]) || (co.chart && co.chart[tf])).map(tf => `<button data-tf="${tf}">${tf === "daily" ? "Daily" : "Weekly"}</button>`).join("")}</div>
-      <canvas class="cv co-main" style="margin-top:8px"></canvas>` : `<div class="muted small">No price history in the scanner for ${esc(sym)} (it covers ${mkt === "IN" ? "the Nifty 750 and recent IPOs" : "the Russell 3000"}).</div>`,
-      `Candles with the 50 / 200 EMA and volume · <a href="https://www.tradingview.com/chart/?symbol=${encodeURIComponent(tv)}" target="_blank" rel="noopener">open on TradingView ↗</a>`)}
-  </div>
-  ${["weekly", "daily"].filter(tf => sc[tf]).map(tf => card(`${tf === "weekly" ? "Weekly" : "Daily"} pattern${sc[tf].p.length > 1 ? "s" : ""}: ${sc[tf].brk} breakout${sc[tf].brk === 1 ? "" : "s"}`,
-    `<div class="chips">${sc[tf].p.map(p => `<span class="chip${p[1] ? " brk" : ""}">${p[1] ? "▲ " : ""}${esc(p[0])}</span>`).join("")}</div><canvas class="cv co-cv" data-tf="${tf}"></canvas><ul class="plist" data-plist="${tf}"></ul>`,
-    `confidence ${sc[tf].conf.toFixed(2)}${sc[tf].level ? ` · breakout level ${sc[tf].level}` : ""}${sc[tf].hi52 ? ` · 52-week high ${sc[tf].hi52}` : ""}`, "co-pat")).join("")}
 
   ${row ? `<div class="section-title">Fundamentals</div>
   <div class="grid g2">
@@ -86,26 +90,22 @@ async function companyPage(mkt, sym) {
   document.querySelectorAll(".tag[data-ind]").forEach(a => a.onclick = () => {
     const S = scState(k); S.ind = { level: a.dataset.ind, value: a.dataset.val }; S.preset = ""; S.view = "key"; location.hash = `#/screener-${k}`; });
 
-  // main price chart: daily / weekly
+  // snapshot chart: the scanner's chart (patterns, breakout level) when the stock is flagged, else the plain price chart
   const mainCv = document.querySelector(".co-main");
   if (mainCv) {
     const pick = async tf => {
       document.querySelectorAll("#co-tf button").forEach(b => b.classList.toggle("on", b.dataset.tf === tf));
-      const r = (co.scans && co.scans[tf]) || co.chart[tf];
-      const ch = await chartFile(tf, r.f).catch(() => null);
-      if (ch) drawCandles(mainCv, { level: co.scans && co.scans[tf] ? r.level : null, hi52: r.hi52 }, ch);
+      const r = sc[tf] || (co.chart && co.chart[tf]); if (!r) return;
+      $("#co-chips").innerHTML = sc[tf] ? sc[tf].p.map(p => `<span class="chip${p[1] ? " brk" : ""}">${p[1] ? "▲ " : ""}${esc(p[0])}</span>`).join("")
+        + `<span class="tiny muted" style="margin-left:6px">confidence ${sc[tf].conf.toFixed(2)}${sc[tf].level ? ` · breakout level ${sc[tf].level}` : ""}</span>` : "";
+      const ch = await chartFile(tf, r.f).catch(() => null); if (!ch) return;
+      drawCandles(mainCv, { level: sc[tf] ? r.level : null, hi52: r.hi52 }, ch);
+      if (sc[tf]) { const det = Object.fromEntries(ch.d || []);
+        $("#co-plist").innerHTML = r.p.map(p => `<li><span class="pn">${p[1] ? "▲ " : ""}${esc(p[0])}</span> <span class="conf">(${p[2].toFixed(2)})</span><br><span class="muted small">${esc(det[p[0]] || "")}</span></li>`).join(""); }
     };
     document.querySelectorAll("#co-tf button").forEach(b => b.onclick = () => pick(b.dataset.tf));
     const first = document.querySelector("#co-tf button"); if (first) pick(first.dataset.tf);
   }
-  // pattern charts (the same drawing as the scan page)
-  document.querySelectorAll(".co-cv").forEach(async cv => {
-    const tf = cv.dataset.tf, r = sc[tf];
-    const ch = await chartFile(tf, r.f).catch(() => null); if (!ch) return;
-    drawCandles(cv, r, ch);
-    const det = Object.fromEntries(ch.d || []);
-    document.querySelector(`[data-plist="${tf}"]`).innerHTML = r.p.map(p => `<li><span class="pn">${p[1] ? "▲ " : ""}${esc(p[0])}</span> <span class="conf">(${p[2].toFixed(2)})</span><br><span class="muted small">${esc(det[p[0]] || "")}</span></li>`).join("");
-  });
 
   // industry peers: same sub-industry (else industry), ranked
   if (row) {
@@ -131,13 +131,18 @@ async function companyPage(mkt, sym) {
   // rotation chart: the company's 6-week tail; its industry's other companies as grey dots (loaded after the page shows)
   if (rr && window.echarts) {
     const q = { LEAD: css("--ok"), WEAK: css("--amber"), IMPR: css("--brand2"), LAG: css("--red") };
-    const pts = (rr.t || []).concat([[rr.x, rr.y]]);
-    const span = Math.max(10, ...pts.map(p => Math.abs(p[0])), ...pts.map(p => Math.abs(p[1]))) * 1.25;
+    const pts = (rr.t || []).concat([{ value: [rr.x, rr.y], itemStyle: { borderColor: "#fff", borderWidth: 2 } }]);
+    const xy = p => (Array.isArray(p) ? p : p.value);
+    // each axis sized to the stock's own tail, so a stock far from the centre still shows its path clearly
+    const sx = Math.ceil(Math.max(10, ...pts.map(p => Math.abs(xy(p)[0]))) * 1.4), sy = Math.ceil(Math.max(10, ...pts.map(p => Math.abs(xy(p)[1]))) * 1.4), span = 1e6;
+    const qlab = (txt, pos, col) => ({ type: "text", ...pos, style: { text: txt, fill: col, opacity: .75, font: "600 12px Inter, sans-serif" } });
     const c = mount("co-rrg", { tooltip: { trigger: "item" }, grid: { left: 46, right: 16, top: 16, bottom: 34 },
-      xAxis: axisStyle({ type: "value", min: -Math.ceil(span), max: Math.ceil(span), name: "RSR", nameLocation: "middle", nameGap: 22 }),
-      yAxis: axisStyle({ type: "value", min: -Math.ceil(span), max: Math.ceil(span), name: "RSM", nameLocation: "middle", nameGap: 30 }),
+      graphic: [qlab("Leading", { right: 24, top: 22 }, q.LEAD), qlab("Weakening", { right: 24, bottom: 42 }, q.WEAK),
+        qlab("Lagging", { left: 54, bottom: 42 }, q.LAG), qlab("Improving", { left: 54, top: 22 }, q.IMPR)],
+      xAxis: axisStyle({ type: "value", min: -sx, max: sx, name: "RS-Ratio", nameLocation: "middle", nameGap: 22 }),
+      yAxis: axisStyle({ type: "value", min: -sy, max: sy, name: "RS-Momentum", nameLocation: "middle", nameGap: 30 }),
       series: [{ type: "scatter", name: "peers", data: [], symbolSize: 6, itemStyle: { color: css("--na"), opacity: .35 }, tooltip: { formatter: p => esc(p.data.n) } },
-        { type: "line", data: pts, symbol: "circle", symbolSize: (val, p) => (p.dataIndex === pts.length - 1 ? 14 : 5), lineStyle: { color: q[rr.q] || css("--brand2"), width: 2 },
+        { type: "line", data: pts, symbol: "circle", symbolSize: (val, p) => (p.dataIndex === pts.length - 1 ? 18 : 7), lineStyle: { color: q[rr.q] || css("--brand2"), width: 3 }, z: 5,
           itemStyle: { color: q[rr.q] || css("--brand2") }, label: { show: true, formatter: p => (p.dataIndex === pts.length - 1 ? sym : ""), position: "top", color: css("--ink") },
           markLine: { silent: true, symbol: "none", lineStyle: { color: css("--muted"), opacity: .4 }, data: [{ xAxis: 0 }, { yAxis: 0 }], label: { show: false } },
           markArea: { silent: true, data: [[{ coord: [0, 0], itemStyle: { color: "rgba(40,199,133,.07)" } }, { coord: [span * 2, span * 2] }], [{ coord: [0, 0], itemStyle: { color: "rgba(251,191,36,.07)" } }, { coord: [span * 2, -span * 2] }],
@@ -146,7 +151,7 @@ async function companyPage(mkt, sym) {
       const level = ok(v("Sub-industry")) ? "Sub-industry" : "Industry";
       const peerSyms = new Set(T.rows.filter(r => r[ix[level]] === v(level) && String(r[0]) !== sym).map(r => String(r[0])));
       api(`/api/rrg/${k}`).then(R => {
-        const near = R.rows.filter(r => peerSyms.has(r.s)).map(r => ({ value: [Math.max(-span, Math.min(span, r.x)), Math.max(-span, Math.min(span, r.y))], n: `${r.s} · ${label(r.q)} · score ${num(r.sc)}` }));
+        const near = R.rows.filter(r => peerSyms.has(r.s)).map(r => ({ value: [Math.max(-sx, Math.min(sx, r.x)), Math.max(-sy, Math.min(sy, r.y))], n: `${r.s} · ${label(r.q)} · score ${num(r.sc)}` }));
         c.setOption({ series: [{ data: near }] });
       }).catch(() => {});
     }

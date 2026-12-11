@@ -112,3 +112,4 @@ tr.me td{background:rgba(255,194,75,.10)}
 td.wrap{white-space:normal}
 tr.sumrow td{background:rgba(255,194,75,.08);border-bottom:2px solid var(--line);position:sticky;top:34px;z-index:1}
 .tag.cap{border-color:rgba(93,140,255,.5)} .tag.theme{border-color:rgba(255,194,75,.55)}
+.co-snap{margin-bottom:14px} .co-snap .cv{height:300px} .co-snap .chart{height:300px} .pos{color:var(--ok)}
