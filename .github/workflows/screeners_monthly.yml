@@ -1,0 +1,91 @@
+name: Screeners monthly refresh
+
+# On the 1st of every month (06:00 IST) re-reads every company's fundamentals and writes them to the Google Sheet:
+# India from Screener.in (NSE main board + SME), US from SEC filings + Yahoo prices (Russell 3000). Then it starts
+# "AASCANS scan & publish", which rebuilds the website from the sheet. Run it by hand any time (Run workflow).
+on:
+  schedule:
+    - cron: "30 0 1 * *"
+  workflow_dispatch:
+    inputs:
+      which:
+        description: "Which screener"
+        type: choice
+        options: [both, india, us]
+        default: both
+
+permissions:
+  contents: write         # saves the institutional-ownership history and NSE list snapshot back to the repo
+  actions: write          # starts the site build
+
+concurrency:
+  group: screeners-monthly
+  cancel-in-progress: false
+
+jobs:
+  us:
+    if: github.event_name == 'schedule' || inputs.which != 'india'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: screeners
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: US screener (SEC + Yahoo) -> Google Sheet
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+          SCREENER_SHEET_ID: ${{ secrets.SCREENER_SHEET_ID }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          printf '%s' "$GOOGLE_SA_JSON" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_CREDS_FILE="$RUNNER_TEMP/sa.json"
+          python -u us_screener.py
+      - name: Save the institutional-ownership history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add us_inst_history.json
+          git diff --cached --quiet || (git commit -m "US screener: institutional-ownership history $(date -u +%F)" && git pull --rebase && git push)
+
+  india:
+    if: github.event_name == 'schedule' || inputs.which != 'us'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    defaults:
+      run:
+        working-directory: screeners
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: India screener (Screener.in) -> Google Sheet
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+          SCREENER_SHEET_ID: ${{ secrets.SCREENER_SHEET_ID }}
+        run: |
+          printf '%s' "$GOOGLE_SA_JSON" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_CREDS_FILE="$RUNNER_TEMP/sa.json"
+          python -u run_screener.py --once
+      - name: Save the NSE company list snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add nse_universe.csv
+          git diff --cached --quiet || (git commit -m "India screener: NSE company list $(date -u +%F)" && git pull --rebase && git push)
+
+  publish:
+    needs: [us, india]
+    if: always() && (needs.us.result == 'success' || needs.india.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rebuild the website from the sheet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run aascans.yml -R "${{ github.repository }}"

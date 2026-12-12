@@ -18,3 +18,9 @@ feeds/
 tmpfeed/
 webapp/data.json
 webapp/data_r3000.json
+
+# screeners: local state and the Google key, never committed
+screeners/credentials.json
+screeners/.env.screener
+screeners/us_screener_progress.json
+screeners/*.log
