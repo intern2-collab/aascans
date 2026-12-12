@@ -192,7 +192,7 @@ async function screenerPage(k) {
       return o; });
   };
   const drawIndustries = () => {
-    const L = GROUPS.includes(S.indLevel) ? S.indLevel : "Sub-industry", rows = filtered();
+    const L = GROUPS.includes(S.indLevel) ? S.indLevel : (GROUPS.includes("Sub-industry") ? "Sub-industry" : GROUPS[0]), rows = filtered();
     const order = L === "Market Cap Category" ? g => SC_CAPS.indexOf(g.g) : null;
     const G = groupRows(rows, L).sort((a, b) => order ? order(a) - order(b) : ((b[S.indSort] ?? -1e9) - (a[S.indSort] ?? -1e9)) || b.n - a.n);
     $("#sc-count").innerHTML = `${G.length} groups from <b>${rows.length.toLocaleString()}</b> companies${scFilterText()} · medians (market cap: total) · group by
@@ -200,7 +200,7 @@ async function screenerPage(k) {
     $("#sc-head").innerHTML = `<tr><th>${esc(L)}</th>${GM().map(([key, t]) => `<th class="r" data-isort="${key}" style="cursor:pointer">${t}${S.indSort === key ? " ▼" : ""}</th>`).join("")}<th>Best company</th></tr>`;
     $("#sc-body").innerHTML = G.map(x => `<tr class="click" data-g="${esc(x.g)}"><td><b>${esc(x.g)}</b></td>${GM().map(([key, , c]) =>
       key === "n" ? `<td class="r num">${x.n}</td>` : key === "mcap" ? `<td class="r num">${scMoney(k, x.mcap)}</td>` : x[key] == null ? `<td class="r muted">—</td>` : scCell(k, c, x[key])).join("")}
-      <td><a data-best="${esc(x.best[0])}">${esc(x.best[0])}</a></td></tr>`).join("");
+      <td><a data-best="${esc(x.best[0])}" title="Highest Improve Score in the group (${esc(val(x.best, "Improve Score"))} of 7), ties broken by ROCE % (${esc(val(x.best, "ROCE %"))})">${esc(x.best[0])}</a></td></tr>`).join("");
     $("#sc-more").innerHTML = "";
     $("#sc-lvl").onchange = e => { S.indLevel = e.target.value; draw(); };
     document.querySelectorAll("[data-isort]").forEach(h => h.onclick = () => { S.indSort = h.dataset.isort; draw(); });
@@ -227,10 +227,15 @@ async function screenerPage(k) {
   // medians and the same list grouped by industry / cap / theme
   const exportCols = () => { const front = ["Symbol", "Name", "Macro Sector", "Sector", "Industry", "Sub-industry", "Theme", "Market Cap Rank", ...SC_KEY[k]].filter(c => ix[c] != null);
     return [...new Set(front.concat(T.cols))]; };
-  const fname = ext => `screener_${k}${scFilterText().replace(/<[^>]+>/g, "").replace(/^ in /, "_").replace(/[^A-Za-z0-9]+/g, "_").replace(/_+$/, "")}.${ext}`;
+  // AASCANS_SMALLCAP_STUDY.xlsx, AASCANS_US_MIDCAP_STUDY.csv, AASCANS_PRECISION_ENGINEERING_STUDY.xlsx ...
+  const fname = ext => { const f = [S.cap && S.cap + "cap", S.theme, S.ind && S.ind.value, S.preset && SC_PRESETS[k].find(p => p[0] === S.preset)[1], S.q]
+      .filter(Boolean).join("_").toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    return `AASCANS_${k === "us" ? "US_" : ""}${f ? f + "_" : ""}STUDY.${ext}`; };
   const listRows = () => { const cols = exportCols(); return [cols, ...filtered().map(r => cols.map(c => val(r, c) ?? ""))]; };
   const groupTable = L => { const G = groupRows(filtered(), L); const gm = GM();
-    return [[L, ...gm.map(x => x[1]), "Best company"], ...G.map(x => [x.g, ...gm.map(([key]) => x[key] ?? ""), x.best[0]])]; };
+    // best company = highest Improve Score (0-7), ties broken by the higher ROCE %
+    return [[L, ...gm.map(x => x[1]), "Best company", "Its Improve Score (0-7)", "Its ROCE %"],
+      ...G.map(x => [x.g, ...gm.map(([key]) => x[key] ?? ""), x.best[0], val(x.best, "Improve Score") ?? "", val(x.best, "ROCE %") ?? ""])]; };
   $("#sc-csv").onclick = () => {
     const rows = S.view === "industries" ? groupTable(GROUPS.includes(S.indLevel) ? S.indLevel : "Sub-industry") : listRows();
     const q = v => v == null ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
