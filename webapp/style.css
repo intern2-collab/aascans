@@ -113,3 +113,4 @@ td.wrap{white-space:normal}
 tr.sumrow td{background:#2a2617;border-bottom:2px solid var(--line)}
 .tag.cap{border-color:rgba(93,140,255,.5)} .tag.theme{border-color:rgba(255,194,75,.55)}
 .co-snap{margin-bottom:14px} .co-snap .cv{height:300px} .co-snap .chart{height:300px} .pos{color:var(--ok)}
+.top3 a{white-space:nowrap;margin-right:10px}

@@ -7,9 +7,9 @@ const SC_MONEY = { in: c => /\(Cr\)$/.test(c) || /^(Sales|Profit) FY/.test(c), u
 // the ten measures asked for, side by side
 const SC_KEY = {
   in: ["Market Cap (Cr)", "Market Cap Category", "P/E", "PEG", "ROE %", "ROCE %", "D/E", "Debt (Cr)", "Sales CAGR 3Y %", "Sales CAGR 5Y %", "Sales CAGR 10Y %",
-       "Profit CAGR 3Y %", "Profit CAGR 5Y %", "Profit CAGR 10Y %", "Promoter Chg QoQ", "FII Chg QoQ", "DII Chg QoQ"],
+       "Profit CAGR 3Y %", "Profit CAGR 5Y %", "Profit CAGR 10Y %", "Promoter Chg QoQ", "FII Chg QoQ", "DII Chg QoQ", "AASCANS Score", "Tests Met"],
   us: ["Market Cap", "Market Cap Category", "P/E", "PEG", "ROE %", "ROCE %", "D/E", "Debt", "Sales CAGR 3Y %", "Sales CAGR 5Y %", "Sales CAGR 10Y %",
-       "Profit CAGR 3Y %", "Profit CAGR 5Y %", "Profit CAGR 10Y %", "Inst Own %", "Inst Chg QoQ"] };
+       "Profit CAGR 3Y %", "Profit CAGR 5Y %", "Profit CAGR 10Y %", "Inst Own %", "Inst Chg QoQ", "AASCANS Score", "Tests Met"] };
 const SC_CAPS = ["Large", "Mid", "Small", "Micro"];
 const SC_CAP_RULE = { in: "SEBI / AMFI ranks by market cap: Large = top 100, Mid = 101-250, Small = 251-500, Micro = beyond 500",
                       us: "Large ≥ $10 bn, Mid $2-10 bn, Small $300 m-2 bn, Micro < $300 m" };
@@ -80,7 +80,47 @@ function scAugment(k, T, themes) {
     if (typeof g !== "number") return "n/a: no 3-year profit growth figure";
     if (g <= 0) return "n/a: profit fell over 3 years (PEG needs growth)";
     return Math.round(pe / g * 100) / 100; });
+  // AASCANS score: 80 points for the 13 quality tests below (share of those that apply to the company), 20 for the
+  // Improve Score. A test that cannot apply (D/E or margin of a bank) is left out rather than failed.
+  // a test whose column no company has yet (US institutions year on year: history still building) is left out
+  const tests = scTests(k).filter(([, , col]) => !col || T.rows.some(r => typeof r[I[col]] === "number"));
+  const graded = new Map(T.rows.map(r => {
+    const v = c => r[I[c]], res = tests.map(([label, f]) => [label, f(v)]);
+    const app = res.filter(x => x[1] !== null), met = app.filter(x => x[1]);
+    const imp = typeof v("Improve Score") === "number" ? v("Improve Score") : 0;
+    const score = app.length ? Math.round((80 * met.length / app.length + 20 * Math.min(imp, SC_IMP_MAX[k]) / SC_IMP_MAX[k]) * 10) / 10 : 0;
+    return [r, { score, met: `${met.length} / ${app.length}`, missed: app.filter(x => !x[1]).map(x => x[0]).join("; ") || "none" }]; }));
+  put("AASCANS Score", r => graded.get(r).score);
+  put("Tests Met", r => graded.get(r).met);
+  put("Tests Missed", r => graded.get(r).missed);
   return T;
+}
+const SC_IMP_MAX = { in: 7, us: 6 };
+// the 13 tests of the AASCANS score; each returns true / false, or null when it cannot apply to the company
+function scTests(k) {
+  const n = x => (typeof x === "number" ? x : null);
+  const fin = v => v("Financial Co") === "YES" || v("Financial Co") === true;
+  const rising3 = m => v => { const s = [0, 1, 2, 3].map(i => n(v(`${m} FY${i ? -i : 0}`)));
+    if (s.some(x => x === null)) return false;
+    const ups = [0, 1, 2].filter(i => s[i] > s[i + 1]).length;           // FY0 > FY-1, FY-1 > FY-2, FY-2 > FY-3
+    return ups >= 2 && s[0] > s[3]; };
+  const gt = (c, lim) => v => n(v(c)) !== null && v(c) > lim;
+  const own = k === "in" ? "FII Chg YoY" : "Inst Chg YoY";
+  return [
+    ["ROE rising over 3 years", rising3("ROE")],
+    ["ROCE rising over 3 years", rising3("ROCE")],
+    ["ROE above 15%", gt("ROE %", 15)],
+    ["ROCE above 15%", gt("ROCE %", 15)],
+    ["P/E up to 40", v => n(v("P/E")) !== null && v("P/E") > 0 && v("P/E") <= 40],
+    [k === "in" ? "FII stake up over 1 year" : "Institutions' stake up over 1 year", gt(own, 0), own],
+    ["Sales CAGR TTM above 15%", gt("Sales CAGR TTM %", 15)],
+    ["Sales CAGR 3Y above 15%", gt("Sales CAGR 3Y %", 15)],
+    ["Profit CAGR TTM above 15%", gt("Profit CAGR TTM %", 15)],
+    ["Profit CAGR 3Y above 15%", gt("Profit CAGR 3Y %", 15)],
+    ["D/E under 0.5", v => fin(v) ? null : n(v("D/E")) !== null && v("D/E") < 0.5],
+    ["PEG under 1", v => n(v("PEG")) !== null && v("PEG") > 0 && v("PEG") < 1],
+    ["OPM above 15%", v => (String(v("OPM %")).startsWith("n/a: bank") ? null : gt("OPM %", 15)(v))],
+  ];
 }
 async function scLoad(k) {
   const [T, th] = await Promise.all([getJSON(`data/screener/${k}.json`), getJSON("themes.json").catch(() => ({}))]);
@@ -187,7 +227,11 @@ async function screenerPage(k) {
       gs.forEach(g => { if (!g || String(g).startsWith("n/a")) return; (groups[g] = groups[g] || []).push(r); }); });
     const num = (r, c) => (typeof val(r, c) === "number" ? val(r, c) : -1e9);
     return Object.entries(groups).map(([g, rs]) => {
-      const o = { g, rs, n: rs.length, best: rs.slice().sort((a, b) => num(b, "Improve Score") - num(a, "Improve Score") || num(b, "ROCE %") - num(a, "ROCE %"))[0] };
+      // top 3 by AASCANS score; ties: more tests met, then higher Improve Score, then higher ROCE
+      const met = r => parseInt(val(r, "Tests Met")) || 0;
+      const top = rs.slice().sort((a, b) => num(b, "AASCANS Score") - num(a, "AASCANS Score") || met(b) - met(a)
+        || num(b, "Improve Score") - num(a, "Improve Score") || num(b, "ROCE %") - num(a, "ROCE %")).slice(0, 3);
+      const o = { g, rs, n: rs.length, top, best: top[0] };
       GM().slice(1).forEach(([key, , c, how]) => (o[key] = how === "sum" ? rs.reduce((s, r) => s + (typeof val(r, c) === "number" ? val(r, c) : 0), 0) : scMedian(rs.map(r => val(r, c)))));
       return o; });
   };
@@ -197,10 +241,10 @@ async function screenerPage(k) {
     const G = groupRows(rows, L).sort((a, b) => order ? order(a) - order(b) : ((b[S.indSort] ?? -1e9) - (a[S.indSort] ?? -1e9)) || b.n - a.n);
     $("#sc-count").innerHTML = `${G.length} groups from <b>${rows.length.toLocaleString()}</b> companies${scFilterText()} · medians (market cap: total) · group by
       <select id="sc-lvl">${GROUPS.map(x => `<option ${x === L ? "selected" : ""}>${x}</option>`).join("")}</select> · click a column to rank, a row to list its companies`;
-    $("#sc-head").innerHTML = `<tr><th>${esc(L)}</th>${GM().map(([key, t]) => `<th class="r" data-isort="${key}" style="cursor:pointer">${t}${S.indSort === key ? " ▼" : ""}</th>`).join("")}<th>Best company</th></tr>`;
+    $("#sc-head").innerHTML = `<tr><th>${esc(L)}</th>${GM().map(([key, t]) => `<th class="r" data-isort="${key}" style="cursor:pointer">${t}${S.indSort === key ? " ▼" : ""}</th>`).join("")}<th>Top 3 by AASCANS score (1 = most preferred)</th></tr>`;
     $("#sc-body").innerHTML = G.map(x => `<tr class="click" data-g="${esc(x.g)}"><td><b>${esc(x.g)}</b></td>${GM().map(([key, , c]) =>
       key === "n" ? `<td class="r num">${x.n}</td>` : key === "mcap" ? `<td class="r num">${scMoney(k, x.mcap)}</td>` : x[key] == null ? `<td class="r muted">—</td>` : scCell(k, c, x[key])).join("")}
-      <td><a data-best="${esc(x.best[0])}" title="Highest Improve Score in the group (${esc(val(x.best, "Improve Score"))} of 7), ties broken by ROCE % (${esc(val(x.best, "ROCE %"))})">${esc(x.best[0])}</a></td></tr>`).join("");
+      <td class="top3">${x.top.map((r, i) => `<a data-best="${esc(r[0])}" title="${esc(`#${i + 1} ${r[0]}: score ${val(r, "AASCANS Score")} / 100, tests met ${val(r, "Tests Met")}, Improve Score ${val(r, "Improve Score")}. Missed: ${val(r, "Tests Missed")}`)}">${i + 1}. ${esc(r[0])} <span class="muted">${esc(val(r, "AASCANS Score"))}</span></a>`).join(" ")}</td></tr>`).join("");
     $("#sc-more").innerHTML = "";
     $("#sc-lvl").onchange = e => { S.indLevel = e.target.value; draw(); };
     document.querySelectorAll("[data-isort]").forEach(h => h.onclick = () => { S.indSort = h.dataset.isort; draw(); });
@@ -234,8 +278,10 @@ async function screenerPage(k) {
   const listRows = () => { const cols = exportCols(); return [cols, ...filtered().map(r => cols.map(c => val(r, c) ?? ""))]; };
   const groupTable = L => { const G = groupRows(filtered(), L); const gm = GM();
     // best company = highest Improve Score (0-7), ties broken by the higher ROCE %
-    return [[L, ...gm.map(x => x[1]), "Best company", "Its Improve Score (0-7)", "Its ROCE %"],
-      ...G.map(x => [x.g, ...gm.map(([key]) => x[key] ?? ""), x.best[0], val(x.best, "Improve Score") ?? "", val(x.best, "ROCE %") ?? ""])]; };
+    const rk = [1, 2, 3].flatMap(i => [`#${i} company`, `#${i} AASCANS score`, `#${i} tests met`, `#${i} tests missed`]);
+    return [[L, ...gm.map(x => x[1]), ...rk],
+      ...G.map(x => [x.g, ...gm.map(([key]) => x[key] ?? ""), ...[0, 1, 2].flatMap(i => { const r = x.top[i];
+        return r ? [r[0], val(r, "AASCANS Score"), val(r, "Tests Met"), val(r, "Tests Missed")] : ["", "", "", ""]; })])]; };
   $("#sc-csv").onclick = () => {
     const rows = S.view === "industries" ? groupTable(GROUPS.includes(S.indLevel) ? S.indLevel : "Sub-industry") : listRows();
     const q = v => v == null ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
@@ -255,6 +301,13 @@ async function screenerPage(k) {
         ["PEG", "P/E ÷ 3-year profit CAGR"], ["Money", k === "in" ? "₹ crore" : "US$"], ["Data", `sheet '${T.tab}' read ${T.read}`]];
       XLSX.utils.book_append_sheet(wb, company, "Companies");
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), "Summary");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["How the AASCANS score ranks companies"],
+        ["Score out of 100 = 80 x (tests met / tests that apply) + 20 x (Improve Score / " + SC_IMP_MAX[k] + ")."],
+        ["Top 3 in each group: highest score first; ties go to more tests met, then a higher Improve Score, then a higher ROCE."],
+        ["A test that cannot apply (D/E or operating margin of a bank) is left out, not failed. A missing figure counts as not met."],
+        [], ["#", "Test"], ...scTests(k).map(([label], i) => [i + 1, label]),
+        ...(k === "us" ? [[], ["US: the institutions year-on-year test is left out until a year of ownership history exists."]] : []),
+        [], ["'Rising over 3 years' = higher in at least 2 of the last 3 years, and the latest year above 3 years ago."]]), "How the score works");
       GROUPS.forEach(L => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(groupTable(L)), ("By " + L.replace("Market Cap Category", "market cap")).slice(0, 31)));
       XLSX.writeFile(wb, fname("xlsx"));
     } catch (e) { alert(e.message); }
