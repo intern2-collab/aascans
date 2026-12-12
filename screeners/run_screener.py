@@ -491,8 +491,7 @@ def _fill_gaps(row, ctx):
         row["ROE %"] = row["ROE FY0"] if num(row.get("ROE FY0")) else (
             "n/a: negative net worth" if num(last_nw) and last_nw <= 0 else "n/a: not reported")
     if row["ROCE %"] in ("", None):
-        row["ROCE %"] = "n/a: bank / NBFC (no ROCE)" if fin else (
-            row["ROCE FY0"] if num(row.get("ROCE FY0")) else "n/a: not reported")
+        row["ROCE %"] = row["ROCE FY0"] if num(row.get("ROCE FY0")) else "n/a: not reported"
     if row["D/E"] in ("", None):
         row["D/E"] = "n/a: negative net worth" if num(last_nw) and last_nw <= 0 else "n/a: no balance sheet"
     for col, (cur, base) in ctx["pairs"].items():
@@ -530,8 +529,6 @@ def _fill_gaps(row, ctx):
                 lbl = years[-1 - i] if i < n_years else None
                 if lbl is None:
                     row[col] = f"n/a: results only from {first_fy}"
-                elif m == "ROCE" and fin:
-                    row[col] = "n/a: bank / NBFC (no ROCE)"
                 elif m in ("ROCE", "ROE") and num(networth(lbl)) and networth(lbl) <= 0:
                     row[col] = "n/a: negative net worth"
                 elif m in ("ROCE", "ROE") and lbl not in ctx["bs"]:
@@ -812,7 +809,10 @@ class ScreenerFetcher:
             eps = _get(_p, "EPS in Rs")
             eq = lambda bb: (bb.get("Equity Capital") or 0) + (bb.get("Reserves") or 0)
             eqres = (eq(_b) + eq(_pb)) / 2 if eq(_pb) > 0 else eq(_b)
-            ce = eqres + ((_b.get("Borrowings") or 0) + (_pb.get("Borrowings") or 0)) / 2
+            # capital employed; for a bank / NBFC deposits are borrowed capital too (Screener's own ROCE does the
+            # same: Capri Global FY26 (1,257 + 1,730) / 25,598 = 11.7%, Karur Vysya 7.6%)
+            debt = lambda bb: (bb.get("Borrowings") or 0) + ((bb.get("Deposits") or 0) if is_financial else 0)
+            ce = eqres + (debt(_b) + debt(_pb)) / 2
             own = None
             if isinstance(eps, (int, float)) and isinstance(_fv, (int, float)) and _fv > 0 and _b.get("Equity Capital"):
                 own = eps * _b["Equity Capital"] / _fv
@@ -820,9 +820,7 @@ class ScreenerFetcher:
                     own = None                       # share count changed (split / bonus): fall back to net profit
             prof = own if own is not None else npf
             roce_s = (ratio_by_year.get(_p["Period"]) or {}).get("ROCE %")
-            if is_financial:
-                roce = None
-            elif isinstance(roce_s, (int, float)):
+            if isinstance(roce_s, (int, float)):
                 roce = roce_s
             else:
                 roce = round((pbt + interest) / ce * 100, 2) if isinstance(pbt, (int, float)) and ce > 0 else None
