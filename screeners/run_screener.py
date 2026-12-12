@@ -1109,6 +1109,12 @@ def main_loop():
         print(f"\n📊 Coverage: {len(results)} of {len(universe)} companies fetched; "
               f"{len(not_found)} have no Screener page; {len(retry)} still failing: {retry[:20]}")
 
+        if not only and len(results) < 0.8 * (len(universe) - len(not_found)):
+            print(f"\n!! Only {len(results)} of {len(universe)} companies fetched - the sheet was NOT written "
+                  f"(Screener.in throttling or blocking?). Run again later.")
+            if "--once" in sys.argv:
+                sys.exit(1)
+            results = []
         if results and only:
             old = worksheet.get_all_records()
             fresh = {r["Symbol"]: r for r in results}

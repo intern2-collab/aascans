@@ -29,6 +29,7 @@ import datetime as dt
 import io
 import json
 import os
+import sys
 import time
 
 import pandas as pd
@@ -333,6 +334,10 @@ def main():
         print("!! Set SPREADSHEET_ID (and share the sheet with your service account).")
         return
 
+    if not F.cik_for("AAPL"):
+        print("!! The SEC refused the request (HTTP 403?). SEC_USER_AGENT must be a name + real contact email, "
+              "e.g. 'Sui Generis screener you@company.com'. Nothing was written.")
+        sys.exit(1)
     universe = load_universe()
     if args.limit:
         universe = universe[:args.limit]
@@ -370,6 +375,12 @@ def main():
     visible = [c for c in df.columns if c not in bool_cols]
     df = df[visible + [c for c in bool_cols if c in df.columns]]
 
+    # never overwrite good data with a failed run: most companies must have SEC figures (normally ~80%)
+    ok = sum(isinstance(v, (int, float)) for v in df.get("ROE FY", []))
+    if not args.limit and ok < 0.5 * len(df):
+        print(f"!! Only {ok} of {len(df)} companies got SEC figures - the sheet was NOT written. "
+              "Check SEC access (SEC_USER_AGENT must hold a real contact email).")
+        sys.exit(1)
     sheet = gs_open()
     write_tabs(sheet, df)
     n_all = int((df["ALL IMPROVING"] == "YES").sum()) if "ALL IMPROVING" in df else 0
