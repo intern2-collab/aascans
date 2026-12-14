@@ -98,9 +98,28 @@ class DB:
             raise SystemExit("no D1 database 'aascans' yet (the site build creates it)")
         self.id = found[0]["uuid"]
 
+    reads = writes = 0                                   # D1 rows read / written by this process (free plan: 5M / 100k a day)
+
     def q(self, sql, params=None):
-        res = _cf("POST", f"/{self.id}/query", json={"sql": sql, "params": params or []})
+        for attempt in range(2):
+            try:
+                res = _cf("POST", f"/{self.id}/query", json={"sql": sql, "params": params or []})
+                break
+            except RuntimeError as e:
+                if "exceeded" in str(e) and "limit" in str(e):
+                    raise D1Limit(str(e)) from None
+                if attempt:
+                    raise
+                time.sleep(3)
+        for r in res or []:
+            m = r.get("meta") or {}
+            DB.reads += m.get("rows_read", 0) or 0
+            DB.writes += m.get("rows_written", 0) or 0
         return res[-1]["results"] if res else []
+
+
+class D1Limit(RuntimeError):
+    """Cloudflare's free daily D1 allowance is used up: wait for midnight UTC instead of failing."""
 
 
 SCHEMA = [
@@ -109,7 +128,33 @@ SCHEMA = [
     "CREATE INDEX IF NOT EXISTS news_section ON news (section, filed_at)",
     "CREATE INDEX IF NOT EXISTS news_symbol ON news (market, symbol, filed_at)",
     "CREATE INDEX IF NOT EXISTS news_filed ON news (filed_at)",
+    "CREATE TABLE IF NOT EXISTS news_meta (k TEXT PRIMARY KEY, v TEXT)",       # one-off clean-ups already done
 ]
+# Indexes the page and the summary queue need. Building one writes a row per table row (~45k), so at most one is
+# built per UTC day (D1 free plan: 100k rows written a day), first the small summary-queue one.
+LATER_INDEXES = [
+    ("news_pending", "CREATE INDEX IF NOT EXISTS news_pending ON news (filed_at) WHERE summary IS NULL"),
+    ("news_market", "CREATE INDEX IF NOT EXISTS news_market ON news (market, filed_at)"),
+    ("news_sec_mkt", "CREATE INDEX IF NOT EXISTS news_sec_mkt ON news (section, market, filed_at)"),
+]
+MAX_SUMMARIES_PER_RUN = 400       # ~9,600 a day at ~3 rows written each, well inside the 100k a day
+
+
+def build_indexes(db):
+    have = {r["name"] for r in db.q("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'news'")}
+    today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+    built = {r["v"] for r in db.q("SELECT v FROM news_meta WHERE k LIKE 'index-%'")}
+    for name, sql in LATER_INDEXES:
+        if name in have:
+            continue
+        if today in built and name != "news_pending":
+            log(f"index {name}: waiting for tomorrow (one big index a day)")
+            return
+        db.q(sql)
+        db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES (?, ?)", [f"index-{name}", today])
+        log(f"index {name} built; D1 rows written so far {DB.writes:,}")
+        if name != "news_pending":
+            return
 NEW_COLS = ["headline TEXT", "summary TEXT", "importance INTEGER", "sum_tries INTEGER", "summarized_at TEXT", "sum_model TEXT"]
 
 
@@ -415,16 +460,20 @@ def clock():
 
 
 # ------------------------------------------------------------------ main
+KNOWN: set = set()      # ids this run already knows are stored: the feeds repeat the same items minute after minute
+
+
 def store(db, found):
     now = iso(dt.datetime.now(dt.timezone.utc))
     for x in found:                    # never stamp an item later than when we first saw it
         x["filed_at"] = min(x["filed_at"], now)
     have = set()
-    ids = list({x["id"] for x in found})
+    ids = [i for i in {x["id"] for x in found} if i not in KNOWN]
     for i in range(0, len(ids), 90):
         part = ids[i:i + 90]
         have |= {r["id"] for r in db.q(f"SELECT id FROM news WHERE id IN ({','.join('?' * len(part))})", part)}
-    new = [x for x in {x["id"]: x for x in found}.values() if x["id"] not in have]
+    KNOWN.update(have)
+    new = [x for x in {x["id"]: x for x in found}.values() if x["id"] not in have and x["id"] not in KNOWN]
     cols = ["id", "section", "market", "symbol", "company", "title", "detail", "url", "source", "filed_at", "seen_at",
             "headline", "summary", "importance", "sum_model"]
     per = 100 // len(cols)                                  # D1 takes at most 100 bound values per statement
@@ -432,6 +481,7 @@ def store(db, found):
         part = new[i:i + per]
         db.q("INSERT OR IGNORE INTO news (" + ",".join(cols) + ") VALUES " + ",".join(["(" + ",".join("?" * len(cols)) + ")"] * len(part)),
              [({"headline": None, "summary": None, "importance": None, "sum_model": None, **x, "seen_at": now})[c] for x in part for c in cols])
+    KNOWN.update(x["id"] for x in new)
     return new
 
 
@@ -481,51 +531,86 @@ def main():
     a = ap.parse_args()
     if not os.environ.get("CLOUDFLARE_API_TOKEN"):
         sys.exit("CLOUDFLARE_API_TOKEN not set")
-    db = DB()
-    for s in SCHEMA:
-        db.q(s)
-    have_cols = {r["name"] for r in db.q("PRAGMA table_info(news)")}
-    for c in NEW_COLS:
-        if c.split()[0] not in have_cols:
-            db.q(f"ALTER TABLE news ADD COLUMN {c}")
+    end = time.time() + a.loop
+    while True:                       # the database may be over its free daily allowance: keep the scan clock going
+        try:
+            db = DB()
+            for s in SCHEMA:
+                db.q(s)
+            have_cols = {r["name"] for r in db.q("PRAGMA table_info(news)")}
+            for c in NEW_COLS:
+                if c.split()[0] not in have_cols:
+                    db.q(f"ALTER TABLE news ADD COLUMN {c}")
+            build_indexes(db)
+            break
+        except D1Limit as e:
+            log(f"D1 free daily allowance used up - waiting (resets 00:00 UTC): {str(e)[:100]}")
+            if time.time() + 300 > end:
+                return
+            clock()
+            time.sleep(300)
     ins, us_syms, by_name = companies()
     if a.backfill_days:
         new = store(db, sec_backfill(set(us_syms), a.backfill_days))
         log(f"back-fill: {len(new)} new")
-    end = time.time() + a.loop
-    n = 0
+    n = summed = 0
     while True:
         t0 = time.time()
         n += 1
         clock()
-        found = india(ins, by_name, None) + us(set(us_syms)) + news() + us_press_releases()
-        new = store(db, found)
-        by = {}
-        for x in new:
-            by[x["section"]] = by.get(x["section"], 0) + 1
-        done = summarise_pending(db, a.max_summaries, deadline=max(end, t0 + 240) - 20)
-        if n == 1 or new or done:
-            log(f"[{dt.datetime.now(IST):%H:%M:%S} IST] {len(found)} read, {len(new)} new {by}, {done} summarised, {time.time() - t0:.0f}s")
-        if n == 1:
-            # India filings summarised by an older reader: read again (the Screener one-liner is kept as the description)
-            import news_summarize as NS
-            db.q("UPDATE news SET detail = CASE WHEN detail IS NULL OR detail = '' THEN summary ELSE detail END, summary = NULL, "
-                 "sum_tries = 0 WHERE (source = 'NSE' OR source LIKE 'BSE filing%') AND section != 'concalls' "
-                 "AND summary IS NOT NULL AND COALESCE(sum_model, '') != ?", [NS.MODEL])
-            db.q("UPDATE news SET section = 'updates', summary = NULL, sum_tries = 0 WHERE section = 'orders' AND title LIKE '%initiated or orders passed%'")
-            # order / M&A news written before the article reader: read the article now; failed reads get another go
-            db.q("UPDATE news SET detail = CASE WHEN detail IS NULL OR detail = '' THEN summary ELSE detail END, summary = NULL, "
-                 "sum_tries = 0 WHERE source LIKE 'Google News%' AND section IN ('orders', 'mna') AND summary IS NOT NULL "
-                 "AND COALESCE(sum_model, '') != ?", [NS.MODEL])
-            db.q("UPDATE news SET sum_tries = 0 WHERE summary IS NULL AND sum_tries >= 3 AND COALESCE(sum_model, '') != ?", [NS.MODEL])
-            db.q("UPDATE news SET summary = NULL, sum_tries = 0 WHERE section = 'actions' AND source = 'NSE' "
-                 "AND COALESCE(summary, '') = '' AND COALESCE(sum_model, '') != ?", [NS.MODEL])
-            db.q("DELETE FROM news WHERE filed_at < ?", [iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=KEEP_DAYS))])
-            for w in ("football", "soccer", "cricket", "Ronaldo", "Messi", " NFL", " NBA", " MLB", " IPL", "athlete", "player", " club", "league"):
-                db.q("DELETE FROM news WHERE source LIKE 'Google News%' AND title LIKE ?", [f"%{w}%"])
+        try:
+            found = india(ins, by_name, None) + us(set(us_syms)) + news() + us_press_releases()
+            new = store(db, found)
+            by = {}
+            for x in new:
+                by[x["section"]] = by.get(x["section"], 0) + 1
+            done = summarise_pending(db, min(a.max_summaries, MAX_SUMMARIES_PER_RUN - summed), deadline=max(end, t0 + 240) - 20)
+            summed += done
+            db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('polled', ?)", [iso(dt.datetime.now(dt.timezone.utc))])
+            if n == 1 or new or done:
+                log(f"[{dt.datetime.now(IST):%H:%M:%S} IST] {len(found)} read, {len(new)} new {by}, {done} summarised, "
+                    f"{time.time() - t0:.0f}s; D1 so far {DB.reads:,} rows read, {DB.writes:,} written")
+            if n == 1:
+                one_off_cleanups(db)
+        except D1Limit as e:
+            log(f"D1 free daily allowance used up - waiting (resets 00:00 UTC): {str(e)[:120]}")
+            if time.time() + 300 > end:
+                break
+            time.sleep(300)
+            continue
+        except Exception as e:            # one bad feed or a passing network error must not end the run
+            log(f"pass failed: {type(e).__name__}: {str(e)[:200]}")
         if time.time() + a.every > end:
             break
         time.sleep(max(5, a.every - (time.time() - t0)))
+    log(f"run total: D1 {DB.reads:,} rows read, {DB.writes:,} written; {summed} summarised")
+
+
+def one_off_cleanups(db):
+    """Re-reads and deletions that only need doing once per reader version (each scans the whole table, so they
+    are recorded in news_meta and never repeated). Pruning old rows uses the filed_at index and runs every time."""
+    import news_summarize as NS
+    db.q("DELETE FROM news WHERE filed_at < ?", [iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=KEEP_DAYS))])
+    done = {r["k"] for r in db.q("SELECT k FROM news_meta")}
+    key = f"rereads-{NS.MODEL}"
+    if key in done:
+        return
+    # India filings summarised by an older reader: read again (the Screener one-liner is kept as the description)
+    db.q("UPDATE news SET detail = CASE WHEN detail IS NULL OR detail = '' THEN summary ELSE detail END, summary = NULL, "
+         "sum_tries = 0 WHERE (source = 'NSE' OR source LIKE 'BSE filing%') AND section != 'concalls' "
+         "AND summary IS NOT NULL AND COALESCE(sum_model, '') != ?", [NS.MODEL])
+    db.q("UPDATE news SET section = 'updates', summary = NULL, sum_tries = 0 WHERE section = 'orders' AND title LIKE '%initiated or orders passed%'")
+    # order / M&A news written before the article reader: read the article now; failed reads get another go
+    db.q("UPDATE news SET detail = CASE WHEN detail IS NULL OR detail = '' THEN summary ELSE detail END, summary = NULL, "
+         "sum_tries = 0 WHERE source LIKE 'Google News%' AND section IN ('orders', 'mna') AND summary IS NOT NULL "
+         "AND COALESCE(sum_model, '') != ?", [NS.MODEL])
+    db.q("UPDATE news SET sum_tries = 0 WHERE summary IS NULL AND sum_tries >= 3 AND COALESCE(sum_model, '') != ?", [NS.MODEL])
+    db.q("UPDATE news SET summary = NULL, sum_tries = 0 WHERE section = 'actions' AND source = 'NSE' "
+         "AND COALESCE(summary, '') = '' AND COALESCE(sum_model, '') != ?", [NS.MODEL])
+    for w in ("football", "soccer", "cricket", "Ronaldo", "Messi", " NFL", " NBA", " MLB", " IPL", "athlete", "player", " club", "league"):
+        db.q("DELETE FROM news WHERE source LIKE 'Google News%' AND title LIKE ?", [f"%{w}%"])
+    db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES (?, ?)", [key, iso(dt.datetime.now(dt.timezone.utc))])
+    log(f"one-off clean-ups {key} done")
 
 
 if __name__ == "__main__":

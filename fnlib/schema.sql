@@ -19,10 +19,11 @@ CREATE TABLE IF NOT EXISTS models (id TEXT PRIMARY KEY, cycle TEXT, market TEXT,
 CREATE TABLE IF NOT EXISTS closes (sym TEXT NOT NULL, d TEXT NOT NULL, close REAL, PRIMARY KEY (sym, d));
 -- who did what in the admin page
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT, actor INTEGER, action TEXT, target INTEGER, detail TEXT);
--- news and filings (tools/news_poll.py, every 5 minutes): one row per item, sorted into a section
+-- news and filings (tools/news_poll.py, every minute): one row per item, sorted into a section
 CREATE TABLE IF NOT EXISTS news (id TEXT PRIMARY KEY, section TEXT NOT NULL, market TEXT, symbol TEXT, company TEXT,
   title TEXT, detail TEXT, url TEXT, source TEXT, filed_at TEXT, seen_at TEXT,
   headline TEXT, summary TEXT, importance INTEGER, sum_tries INTEGER, summarized_at TEXT, sum_model TEXT);
 CREATE INDEX IF NOT EXISTS news_section ON news (section, filed_at);
 CREATE INDEX IF NOT EXISTS news_symbol ON news (market, symbol, filed_at);
 CREATE INDEX IF NOT EXISTS news_filed ON news (filed_at);
+CREATE TABLE IF NOT EXISTS news_meta (k TEXT PRIMARY KEY, v TEXT);   -- more news indexes: tools/news_poll.py LATER_INDEXES

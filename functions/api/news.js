@@ -4,7 +4,11 @@ import { json, fail } from "../../fnlib/auth.js";
 
 const SECTIONS = ["orders", "concalls", "results", "actions", "mna", "updates", "global", "macro"];
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet({ request, env, waitUntil }) {
+  // the same answer for 30 s per URL from Cloudflare's edge cache: every open page asks once a minute, and the
+  // database (free plan: 5M rows read a day) is read once per URL per 30 s instead of once per visitor
+  const cache = caches.default, hit = await cache.match(request);
+  if (hit) return hit;
   const p = new URL(request.url).searchParams;
   const where = [], args = [];
   const section = p.get("section") || "all";
@@ -20,10 +24,13 @@ export async function onRequestGet({ request, env }) {
   const before = p.get("before");
   if (before && /^\d{4}-\d\d-\d\dT[\d:]+Z$/.test(before)) { where.push("filed_at < ?"); args.push(before); }
   const limit = Math.min(200, Math.max(1, Number(p.get("limit")) || 60));
-  const rows = (await env.DB.prepare(`SELECT id, section, market, symbol, company, title, headline, summary, importance, url, source, filed_at, seen_at,
+  const res = (await env.DB.prepare(`SELECT id, section, market, symbol, company, title, headline, summary, importance, url, source, filed_at, seen_at,
       CASE WHEN section = 'concalls' THEN detail ELSE NULL END AS links FROM news
-      ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY filed_at DESC LIMIT ${limit}`).bind(...args).all()).results;
-  const last = await env.DB.prepare("SELECT MAX(seen_at) AS t FROM news").first();
-  return new Response(JSON.stringify({ items: rows, polled: last && last.t }),
-    { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=30" } });
+      ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY filed_at DESC LIMIT ${limit}`).bind(...args).all());
+  const last = await env.DB.prepare("SELECT v AS t FROM news_meta WHERE k = 'polled'").all();   // 1 row
+  const reads = (res.meta?.rows_read || 0) + (last.meta?.rows_read || 0);
+  const out = new Response(JSON.stringify({ items: res.results, polled: last.results[0]?.t || null }),
+    { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=30", "X-Rows-Read": String(reads) } });
+  waitUntil(cache.put(request, out.clone()));
+  return out;
 }
