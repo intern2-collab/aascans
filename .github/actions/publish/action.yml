@@ -79,6 +79,11 @@ runs:
         if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
           echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets are not set"; exit 1; fi
         D1="${{ steps.pf.outputs.id }}"
+        if ! [[ "$D1" =~ ^[0-9a-f-]{36}$ ]]; then    # the portfolio step failed (e.g. D1's daily allowance): keep the link
+          D1=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database?name=aascans" \
+            | python -c "import sys,json; r=[d['uuid'] for d in json.load(sys.stdin).get('result') or [] if d['name']=='aascans']; print(r[0] if r else '')")
+        fi
         if [[ "$D1" =~ ^[0-9a-f-]{36}$ ]]; then sed -i "s/__D1_ID__/$D1/" wrangler.toml
         else echo "::warning::no logins database - the site deploys without /api"; sed -i '/\[\[d1_databases\]\]/,$d' wrangler.toml; fi
         npx --yes wrangler@3 pages project create aascans --production-branch main >/dev/null 2>&1 || true
