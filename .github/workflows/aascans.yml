@@ -1,0 +1,42 @@
+name: AASCANS scan & publish
+
+# Scans India (Nifty 750 + IPOs) and the S&P 500 roughly hourly through the NSE session plus a post-close pass, then
+# builds and deploys the site to Cloudflare Pages. Times are UTC. You can also run it by hand (Run workflow).
+on:
+  schedule:
+    - cron: "0 4-11 * * 1-5"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: write          # the Actions cache carries the feeds between the two workflows
+
+concurrency:
+  group: aascans-publish
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Scan the market
+        run: |
+          python scan_patterns.py --cache-hours 0
+          mkdir -p feeds && cp webapp/data.json feeds/main.json
+      - uses: ./.github/actions/publish
+        with:
+          own: main
+          other: r3000
+          cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          google_sa_json: ${{ secrets.GOOGLE_SA_JSON }}
+          screener_sheet_id: ${{ secrets.SCREENER_SHEET_ID }}
+          admin_email: ${{ secrets.AASCANS_ADMIN_EMAIL }}
+          admin_password: ${{ secrets.AASCANS_ADMIN_PASSWORD }}

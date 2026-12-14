@@ -1,0 +1,44 @@
+name: Login and portfolio API test
+
+# Runs the /api functions with `wrangler pages dev` and a throwaway local database, and checks every login and
+# privacy rule (tools/test_api.py). Never touches the live site or its database.
+on:
+  push:
+    paths: ["functions/**", "fnlib/**", "tools/test_api.py", ".github/workflows/api_test.yml"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Throwaway local database with a test admin
+        run: |
+          mkdir -p dist && echo "<!doctype html><title>test</title>" > dist/index.html
+          npx --yes wrangler@3 d1 execute aascans --local --file fnlib/schema.sql
+          npx --yes wrangler@3 d1 execute aascans --local --command "INSERT INTO news (id, section, market, symbol, company, title, detail, url, source, filed_at, seen_at, headline, summary, importance) VALUES ('n1','orders','IN','HAL','Hindustan Aeronautics Limited','Bagging/Receiving of orders/contracts','','https://example.test/1','NSE','2026-12-14T05:00:00Z','2026-12-14T05:01:00Z','HAL wins order','Order from the Ministry of Defence.',4), ('n2','macro','IN','','','RBI policy','','https://example.test/2','RBI','2026-12-14T04:00:00Z','2026-12-14T04:02:00Z',NULL,NULL,NULL)"
+          H=$(python -c "import sys; sys.path.insert(0,'tools'); from pwhash import pbkdf2; print(pbkdf2('admin-test-password'))")
+          npx --yes wrangler@3 d1 execute aascans --local --command "INSERT INTO users (email, name, pass, role, active) VALUES ('admin@test.local', 'Admin', '$H', 'admin', 1)"
+      - name: Start the site with its functions
+        run: |
+          (npx --yes wrangler@3 pages dev dist --port 8788 --ip 127.0.0.1 > pages_dev.log 2>&1 &)
+          for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:8788/ && break; sleep 2; done
+      - name: Test
+        run: python tools/test_api.py http://localhost:8788
+      - name: Stored passwords are hashes only
+        run: |
+          npx --yes wrangler@3 d1 execute aascans --local --json --command "SELECT pass FROM users" > pw.json
+          python -c "import json; r=json.load(open('pw.json'))[0]['results']; bad=[x for x in r if x['pass'] and not x['pass'].startswith('pbkdf2\$100000\$')]; print(len(r),'logins,',len(bad),'not hashed'); exit(1 if bad else 0)"
+      - if: failure()
+        run: tail -60 pages_dev.log || true

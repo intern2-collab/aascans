@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0e12">
+<meta name="robots" content="noindex">
+<title>AASCANS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site">
+  <div class="bar">
+    <a class="logo" href="#/scans"><span class="mark">AA</span><span class="word">SCANS</span></a>
+    <div class="gsearch"><input id="gsearch" placeholder="Search any company, symbol or industry…  ( / )" autocomplete="off"><div id="gsug" class="gsug" hidden></div></div>
+    <div class="gen" id="gen"></div>
+  </div>
+  <nav class="tabs" id="nav">
+    <a href="#/scans" data-p="scans">Pattern scans</a>
+    <a href="#/etf-scan" data-p="etf-scan">ETF scan</a>
+    <a href="#/rotation-in" data-p="rotation-in">India rotation</a>
+    <a href="#/rotation-us" data-p="rotation-us">US rotation</a>
+    <a href="#/screener-in" data-p="screener-in">India screener</a>
+    <a href="#/screener-us" data-p="screener-us">US screener</a>
+    <a href="#/news" data-p="news">News & filings</a>
+    <a href="#/portfolios" data-p="portfolios">Model portfolios</a>
+    <a href="#/my" data-p="my">My portfolios</a>
+    <span class="who" id="who"></span>
+  </nav>
+</header>
+
+<main class="wrap" id="view"><div class="loading">Loading…</div></main>
+
+<footer class="foot">
+  <b>AASCANS</b> — research / educational screening tool. <b>Not investment advice. Not SEBI-registered.</b>
+  Patterns are detected mechanically from price data; ▲ marks a confirmed breakout, others are still forming.
+  Fundamentals are as published by the companies (India via Screener, US via SEC EDGAR); always verify before acting.
+  <span id="footgen"></span>
+</footer>
+
+<div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
+<div class="drawer" id="drawer"></div>
+<script src="lib.js"></script>
+<script src="sgc.js"></script>
+<script src="screener.js"></script>
+<script src="company.js"></script>
+<script src="portfolio.js"></script>
+<script src="news.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

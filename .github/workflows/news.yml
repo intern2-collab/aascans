@@ -1,0 +1,52 @@
+name: News and filings (every minute)
+
+# Reads NSE announcements / results / corporate actions (official RSS), SEC EDGAR live filings, central-bank and
+# publisher RSS every minute, stores new items in D1 and has Claude write each one's crux (tools/news_summarize.py).
+# One run loops for ~55 minutes; the schedule queues the next run (GitHub starts scheduled runs late, often by many
+# minutes, so runs are queued well before the current one ends - at most one runs and one waits).
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      backfill_days:
+        description: "Also load US filings (SEC) of the last N days"
+        default: "0"
+      minutes:
+        description: "How long this run keeps polling"
+        default: "55"
+
+permissions:
+  contents: read
+  actions: write          # to start the next run itself (GitHub's schedule fires late or not at all)
+
+concurrency:
+  group: news-poll
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pypdf
+      - name: Poll the feeds and summarise
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          GH_TOKEN: ${{ github.token }}          # the clock starts the scan jobs (tools/news_poll.py SLOTS)
+        run: |
+          MIN="${{ github.event.inputs.minutes || '55' }}"
+          python tools/news_poll.py --loop $((MIN * 60)) --backfill-days "${{ github.event.inputs.backfill_days || '0' }}"
+      - name: Start the next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run news.yml -R "${{ github.repository }}"

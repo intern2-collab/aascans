@@ -1,0 +1,10 @@
+# Cloudflare Pages project for AASCANS (deployed by .github/actions/publish). The functions/ folder serves /api
+# (logins and portfolios); database_id is filled in by the workflow (tools/portfolios.py ensure) before each deploy.
+name = "aascans"
+pages_build_output_dir = "dist"
+compatibility_date = "2025-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "aascans"
+database_id = "__D1_ID__"

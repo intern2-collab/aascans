@@ -1,0 +1,43 @@
+name: AASCANS Russell-3000 (daily)
+
+# Scans the Russell 3000 (ex-S&P 500) once a day after the US close; the site merges it with the hourly India +
+# S&P 500 feed. 22:30 UTC is 17:30 ET in winter / 18:30 in summer: well after the 16:00 ET close, so Yahoo's
+# daily bar is final even when GitHub starts the cron late. Weekdays only (Mon-Fri US sessions).
+on:
+  schedule:
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: aascans-publish   # same group as the hourly job: never deploy at once
+  cancel-in-progress: false
+
+jobs:
+  russell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Scan the Russell 3000
+        run: |
+          mkdir -p feeds
+          python scan_patterns.py --russell-only --cache-hours 0 --out-json feeds/r3000.json --extra-india screeners/nse_universe.csv --extra-us screeners/russell3000.csv
+      - uses: ./.github/actions/publish
+        with:
+          own: r3000
+          other: main
+          cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          google_sa_json: ${{ secrets.GOOGLE_SA_JSON }}
+          screener_sheet_id: ${{ secrets.SCREENER_SHEET_ID }}
+          admin_email: ${{ secrets.AASCANS_ADMIN_EMAIL }}
+          admin_password: ${{ secrets.AASCANS_ADMIN_PASSWORD }}

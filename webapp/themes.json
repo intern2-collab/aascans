@@ -1,0 +1,9 @@
+{
+  "_about": "Themes that cut across NSE's industry classification. Edit the lists here (symbols as on NSE / US tickers); the site reads this file on every build.",
+  "in": {
+    "Precision Engineering": ["MTARTECH", "AZAD", "PTCIL", "UNIMECH", "HARSHA", "GALAPREC", "JYOTICNC", "SANSERA", "SONACOMS", "PRECAM",
+      "PITTIENG", "MACPOWER", "LOKESHMACH", "BIRLAPREC", "INVPRECQ", "AMEYA", "SHANTIGEAR", "RACLGEAR", "HITECHGEAR", "DIVGIITTS",
+      "TIMKEN", "SKFINDIA", "SCHAEFFLER", "NRBBEARING", "ELECON", "EMKAYTOOLS", "SCML", "HAPPYFORGE", "ROLEXRINGS", "CRAFTSMAN"]
+  },
+  "us": {}
+}
