@@ -603,6 +603,10 @@ def one_off_cleanups(db):
         db.q("UPDATE news SET summary = NULL, sum_tries = 0 WHERE source = 'NSE' AND url LIKE '%.xml' AND section != 'orders' "
              "AND summary IS NOT NULL")
         db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('rereads-xml-2026-12-15', ?)", [iso(dt.datetime.now(dt.timezone.utc))])
+    if "rereads-empty-2026-12-15" not in done:   # meeting schedules, RBI tables and subject-only letters now read
+        db.q("UPDATE news SET summary = NULL, sum_tries = 0 WHERE summary = '' AND filed_at > ?",
+             [iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=45))])
+        db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('rereads-empty-2026-12-15', ?)", [iso(dt.datetime.now(dt.timezone.utc))])
     key = f"rereads-{NS.MODEL}"
     if key in done:
         return

@@ -446,6 +446,43 @@ def article_lines(url: str, n=4):
     return lines[:n]
 
 
+def meeting_lines(text: str, n=4):
+    """Rows of an analyst / investor meeting schedule (date, firm, type, venue, time), which key_lines drops as a table."""
+    t = re.sub(r"[ \t]+", " ", text)
+    m = re.search(r"(?is)\n[^\n]*\bdate\b[^\n]*\n(.*?)(?:\n\s*\n|\bthe above\b|\bduring\b|\bnote\b|\bplease\b|\bkindly\b|\bthis is\b|\byours\b)", t)
+    if not m:
+        return []
+    body = " ".join(m.group(1).split())
+    rows = re.split(r"(?:^|\s)(?=\d{1,3}\.?\s+\d{1,2}(?:st|nd|rd|th)?[-/ .][A-Za-z0-9])", body)
+    rows = [re.sub(r"^\d{1,3}\.?\s+", "", r.strip()) for r in rows if re.search(r"\d", r) and len(r.strip()) > 8]
+    return ["Meeting: " + r for r in rows[:n]]
+
+
+def rbi_lines(url: str, n=5):
+    """An RBI press release: its paragraphs, and table rows (e.g. auction results) as 'cell | cell' lines."""
+    s = fetch(url).decode("utf-8", "replace")
+    i = s.find('class="tablecontent1"')
+    if i < 0:
+        return []
+    s = s[s.find(">", i) + 1:]
+    j = s.find("Press Release:")
+    s = s[:j] if j > 0 else s[:40000]
+    s = re.sub(r"(?is)<(script|style).*?</\1>", " ", s)
+    s = re.sub(r"(?i)</t[dh]>", " | ", s)
+    s = re.sub(r"(?i)<br\s*/?>", " ", s)
+    s = re.sub(r"(?i)</tr>|</p>|</li>|</h\d>", "\n", s)
+    s = htmllib.unescape(re.sub(r"<[^>]+>", " ", s))
+    out = []
+    for l in s.splitlines():
+        l = re.sub(r"\s+", " ", l).strip(" |")
+        l = re.sub(r"\s*\|\s*(\|\s*)+", " | ", l)
+        if len(l) >= 25 and not re.match(r"(?i)(ajit|puneet|yogesh|brij|shweta|chief general manager|general manager|deputy general)", l):
+            out.append(l)
+        if len(out) >= n:
+            break
+    return out
+
+
 def summarise(item: dict, sec_ua: str = "") -> dict | None:
     url, src, sec = item.get("url") or "", item.get("source") or "", item.get("section") or "updates"
     title, detail = clean(item.get("title")), clean(item.get("detail"))
@@ -486,7 +523,13 @@ def summarise(item: dict, sec_ua: str = "") -> dict | None:
                     headline = pr[0] or headline
                     lines = pr[1] + lines[:0]
                 else:
+                    if re.search(r"(?i)investor meet|con\.? ?call|analyst", title):
+                        lines += meeting_lines(text)
                     lines += key_lines(text, 4, skip=lines)
+                    if not lines:                              # nothing readable: at least the letter's subject
+                        m = re.search(r"(?im)^\s*sub(ject)?\s*[:.\-]\s*(.{20,200})$", text)
+                        if m:
+                            lines.append(m.group(2).strip())
                 amts = amounts(text)
         amts = amts or amounts(detail)
         if not para and not lines and desc:
@@ -526,7 +569,12 @@ def summarise(item: dict, sec_ua: str = "") -> dict | None:
                         and len(_words(b[0]) & _words(headline)) >= 3):
                     lines.append(b[0])
                 link = link or b[1]
-        if link and sec in ("orders", "mna", "results", "updates", "actions", "global", "macro"):
+        if link and "rbi.org.in" in link:
+            try:
+                lines += rbi_lines(link)
+            except Unreadable:
+                pass
+        elif link and sec in ("orders", "mna", "results", "updates", "actions", "global", "macro"):
             for l in article_lines(link):
                 if not any(l[:50] in x or x[:50] in l for x in lines) and headline[:50].lower() not in l.lower():
                     lines.append(l)
