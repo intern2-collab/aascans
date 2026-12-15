@@ -135,7 +135,6 @@ SCHEMA = [
 LATER_INDEXES = [
     ("news_pending", "CREATE INDEX IF NOT EXISTS news_pending ON news (filed_at) WHERE summary IS NULL"),
     ("news_market", "CREATE INDEX IF NOT EXISTS news_market ON news (market, filed_at)"),
-    ("news_sec_mkt", "CREATE INDEX IF NOT EXISTS news_sec_mkt ON news (section, market, filed_at)"),
 ]
 MAX_SUMMARIES_PER_RUN = 400       # ~9,600 a day at ~3 rows written each, well inside the 100k a day
 
@@ -428,7 +427,9 @@ SLOTS = [  # (workflow file, IST weekdays (0 = Monday), "HH:MM" IST, why)
     ("aascans.yml", (0, 1, 2, 3, 4), "16:15", "India close (final daily bar)"),
     ("aascans.yml", (0, 1, 2, 3, 4), "18:45", "SGC 18:00 ETF scan / rotation"),
     ("aascans_r3000.yml", (1, 2, 3, 4, 5), "04:00", "US close (S&P 500 + Russell 3000)"),
+    ("news_backfill.yml", (0, 1, 2, 3, 4, 5, 6), "05:45", "6-month Screener history, resumed (exits at once when complete)"),
 ]
+SLOT_INPUTS = {"news_backfill.yml": {"only": "screener", "resume": "yes"}}
 _clock_checked = {}
 
 
@@ -452,7 +453,8 @@ def clock():
                              params={"created": f">={since}", "per_page": 1}, headers=h, timeout=30).json()
             if r.get("total_count", 0) == 0:
                 d = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/{wf}/dispatches",
-                                  json={"ref": "main"}, headers=h, timeout=30)
+                                  json={"ref": "main", **({"inputs": SLOT_INPUTS[wf]} if wf in SLOT_INPUTS else {})},
+                                  headers=h, timeout=30)
                 log(f"clock: started {wf} for the {hhmm} IST slot ({why}) -> HTTP {d.status_code}")
             _clock_checked[key] = True
         except Exception as e:

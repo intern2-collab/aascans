@@ -50,11 +50,15 @@ def importance(section, text):
 
 
 # ------------------------------------------------------------------ Screener company pages
-def screener(ins: dict, since: dt.date, limit=0, sink=None):
+def screener(ins: dict, since: dt.date, limit=0, sink=None, start=0, progress=None):
+    """start: index in the sorted company list to begin at; progress(next_index) after each stored batch returns True
+    to stop (time or the day's database-write budget used up)."""
     S = requests.Session()
     S.headers.update({"User-Agent": UA, "Accept": "text/html"})
     out, syms = [], sorted(ins)[: limit or None]
     for n, sym in enumerate(syms, 1):
+        if n <= start:
+            continue
         for attempt in range(4):
             try:
                 r = S.get(f"https://www.screener.in/company/{urllib.parse.quote(sym)}/", timeout=30)
@@ -119,6 +123,9 @@ def screener(ins: dict, since: dt.date, limit=0, sink=None):
             if sink and out:                     # store as it goes, so a time limit never loses the work done
                 sink(out)
                 out = []
+            if progress and progress(n):
+                log(f"Screener: stopping at {n}/{len(syms)}; the next run carries on from here")
+                return out
     log(f"Screener: {len(out)} items from {len(syms)} companies")
     return out
 
@@ -215,6 +222,10 @@ def main():
     ap.add_argument("--only", default="screener,gnews,actions,sec")
     ap.add_argument("--limit", type=int, default=0, help="Screener: first N companies only (test)")
     ap.add_argument("--dry", action="store_true", help="print counts, write nothing")
+    ap.add_argument("--resume", action="store_true",
+                    help="Screener: carry on from where the last run stopped; stop before the day's write budget")
+    ap.add_argument("--write-budget", type=int, default=35000,
+                    help="D1 rows this run may write (free plan: 100k a day shared with the live poll and the site)")
     a = ap.parse_args()
     since = dt.date.today() - dt.timedelta(days=a.days)
     ins, us, _ = P.companies()
@@ -245,11 +256,30 @@ def main():
         rows = [r for r in rows if not re.fullmatch(r"8-K items (5\.07|3\.02|5\.03|9\.01)(, (5\.07|3\.02|5\.03|9\.01))*", r["title"])]
         save("SEC filings", rows)
     if "screener" in parts:
-        rows = screener(ins, since, a.limit, sink=None if a.dry else (lambda r: save("Screener", r)))
+        start, t_end = 0, time.time() + 300 * 60
+        if db and a.resume:
+            meta = {r["k"]: r["v"] for r in db.q("SELECT k, v FROM news_meta WHERE k LIKE 'screener-%'")}
+            if meta.get("screener-done"):
+                log(f"Screener history complete ({meta['screener-done']}); nothing to do")
+                parts.discard("screener")
+            start = int(meta.get("screener-next") or 0)
+
+        def progress(n):
+            db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('screener-next', ?)", [str(n)])
+            log(f"  D1 this run: {P.DB.reads:,} rows read, {P.DB.writes:,} written")
+            return P.DB.writes > a.write_budget or time.time() > t_end
+    if "screener" in parts:
+        log(f"Screener: starting at company {start + 1}")
+        rows = screener(ins, since, a.limit, sink=None if a.dry else (lambda r: save("Screener", r)),
+                        start=start, progress=None if a.dry else progress)
         if a.dry:
             for r in rows[:12]:
                 print(" ", r["section"], r["symbol"], r["filed_at"][:10], "|", r["headline"][:110])
         save("Screener", rows)
+        if db and a.resume and not (P.DB.writes > a.write_budget or time.time() > t_end):
+            db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('screener-done', ?)", [dt.date.today().isoformat()])
+            db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('screener-next', '0')")
+            log("Screener history complete")
 
 
 if __name__ == "__main__":
