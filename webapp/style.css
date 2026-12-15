@@ -127,3 +127,4 @@ nav.tabs .who a{display:inline;padding:0;border:0;color:var(--accent)}
 .news-sum li{margin:1px 0}
 .imp{font-size:10px;letter-spacing:1px;color:var(--muted);white-space:nowrap}
 .imp4,.imp5{color:#f5b100}
+.live{color:var(--muted)} .live b{color:var(--ink)}

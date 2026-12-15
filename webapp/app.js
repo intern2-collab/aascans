@@ -21,7 +21,7 @@ async function route() {
 window.addEventListener("hashchange", route);
 document.addEventListener("keydown", e => { if (e.key === "Escape") { closeModal(); closeDrawer(); } });
 $("#modal").onclick = e => { if (e.target.id === "modal") closeModal(); };
-function closeModal() { $("#modal").classList.remove("on"); }
+function closeModal() { $("#modal").classList.remove("on"); liveStop(); }
 function closeDrawer() { $("#drawer").classList.remove("on"); }
 window.closeModal = closeModal; window.closeDrawer = closeDrawer;
 
@@ -179,9 +179,12 @@ async function openScan(r, tf) {
   const s = $("#sheet");
   s.innerHTML = `<button class="btn close" onclick="closeModal()">✕ close</button><h2>${esc(r.s)} <span class="co">${esc(r.n || "")}</span></h2>
     <div class="px">${esc(r.cur || "₹")}${r.last} · ${tf} · confidence ${r.conf.toFixed(2)}${r.hi52 ? ` · 52w high ${esc(r.cur || "₹")}${r.hi52}` : ""} · ${scInd(r)}</div>
+    <div class="px" id="live-px"></div>
     <a class="btn small" href="#/co/${r.m === "IN" ? "IN" : "US"}/${encodeURIComponent(r.s)}" style="margin:8px 0;display:inline-block">Open company page: fundamentals, rotation, peers →</a>
     <canvas class="cv"></canvas><ul class="plist" id="plist"></ul>`;
   $("#modal").classList.add("on");
+  const ys = r.m === "IN" ? r.s + ".NS" : r.s.replace(/\./g, "-");
+  liveEvery(async () => { const q = (await liveQuotes([ys]))[ys], el = $("#live-px"); if (el) el.innerHTML = liveLine(q, r.cur || "₹"); });
   const ch = await chartFile(tf, r.f).catch(() => null);
   if (!ch) return;
   drawCandles(s.querySelector("canvas"), r, ch);

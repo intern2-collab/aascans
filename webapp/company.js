@@ -48,6 +48,7 @@ async function companyPage(mkt, sym) {
         ${ok(v("Market Cap Category")) ? `<a class="tag cap" data-cap="${esc(v("Market Cap Category"))}" title="${esc(SC_CAP_RULE[k])}${typeof v("Market Cap Rank") === "number" ? " · rank " + v("Market Cap Rank") : ""}">${esc(v("Market Cap Category"))} cap</a>` : ""}
         ${String(v("Theme") || "").split(", ").filter(Boolean).map(th => `<a class="tag theme" data-theme="${esc(th)}">${esc(th)}</a>`).join("")}</div></div>
     <div class="co-badges">
+      <div class="badge" id="co-live" hidden></div>
       ${rr ? `<div class="badge">Rotation ${pill(rr.q)} <span class="num ${sign(rr.sc)}">${num(rr.sc)}</span></div>` : ""}
       ${brk ? `<div class="badge hot">▲ ${brk} breakout${brk > 1 ? "s" : ""}</div>` : ""}
       ${row ? `<div class="badge">Improve score <b>${esc(v("Improve Score") ?? "—")}</b>/${mkt === "IN" ? 7 : 6}</div>` : ""}
@@ -166,6 +167,8 @@ async function companyPage(mkt, sym) {
       }).catch(() => {});
     }
   }
+  const ys = mkt === "IN" ? sym + ".NS" : sym.replace(/\./g, "-");
+  liveEvery(async () => { const q = (await liveQuotes([ys]))[ys], el = $("#co-live"); if (el && q) { el.hidden = false; el.innerHTML = liveLine(q, mkt === "IN" ? "₹" : "$"); } });
 }
 
 // ---------------------------------------------------------------- site-wide search (header)

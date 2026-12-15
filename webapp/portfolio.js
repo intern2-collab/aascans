@@ -70,7 +70,7 @@ function pfPerf(k, capital, lines, bench, P) {
   const last = rows[rows.length - 1];
   hold.forEach(h => { h.now = h.entry_price ? pfClose(h.ser, last ? last.d : h.entry_date) ?? h.entry_price : null;
     h.val = h.entry_price ? h.shares * h.now : null; h.ret = h.entry_price ? h.now / h.entry_price - 1 : null; });
-  return { start, cash, hold, rows, B, last, ret: last ? last.v / capital - 1 : null, bret: B.map((b, i) => (last && last.b[i] != null ? last.b[i] / capital - 1 : null)) };
+  return { start, cash, hold, rows, B, last, live: P.liveDay && last && last.d === P.liveDay ? P.liveAt : 0, ret: last ? last.v / capital - 1 : null, bret: B.map((b, i) => (last && last.b[i] != null ? last.b[i] / capital - 1 : null)) };
 }
 
 // month-end rows (and the latest day): value, return since start, return that month; the benchmarks since start
@@ -121,7 +121,7 @@ function pfDetail(k, capital, R, title, note = "") {
         ${r.b.map(x => `<td class="r">${pfPct(x == null ? null : x / capital - 1)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : "";
   return `<section class="box"><h3>${title}</h3>${note}
     ${pending.length ? `<div class="note">${pending.length === R.hold.length ? "Not started yet: the stocks" : esc(pending.map(h => h.symbol).join(", "))} are bought at the close of ${pfBuyDay(pending[0].entry_date)}; prices and performance appear with the first update after that close (${k === "us" ? "04:00 IST the next morning" : "16:15 IST the same day"}).</div>` : ""}
-    ${R.start ? head + `<div class="small muted" style="margin:4px 0 8px">Since ${pfDate(R.start)} · prices to ${pfDate(R.last && R.last.d)} · whole shares bought at that day's close; benchmarks on the same capital from the same day.</div>` + chartBox("pf-chart") : ""}
+    ${R.start ? head + `<div class="small muted" style="margin:4px 0 8px">Since ${pfDate(R.start)} · prices to ${pfDate(R.last && R.last.d)}${R.live ? ` <b>(live at ${liveTime(R.live)}, not yet the close; refreshed every minute)</b>` : ""} · whole shares bought at that day's close; benchmarks on the same capital from the same day.</div>` + chartBox("pf-chart") : ""}
     ${tbl}${mon}</section>`;
 }
 function pfWireCompanies(k) {
@@ -138,14 +138,24 @@ async function modelsPage() {
     view.innerHTML = `<div class="note">The first model portfolios are saved by the site's next update. ${M.note ? "(Portfolios are not set up on the server yet.)" : ""}</div>`;
     return;
   }
-  const draw = () => {
+  let PL = P;
+  const typing = () => { const a = document.activeElement; return a && view.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName); };
+  const live = async () => {
+    const k = PF.k, cyc = PF.cycle || [...new Set(models.filter(m => m.market === k).map(m => m.cycle))].sort().reverse()[0];
+    const ms = models.filter(m => m.market === k && m.cycle === cyc);
+    const syms = ms.flatMap(m => m.picks.map(p => ysym(k, p.symbol)).concat(m.bench.map(b => b[1])));
+    PL = withLive(P, await liveQuotes(syms));
+    if (location.hash.startsWith("#/portfolios") && !typing()) draw(true);
+  };
+  const draw = (quiet) => {
+    if (quiet) disposeCharts();
     const k = PF.k, cycles = [...new Set(models.filter(m => m.market === k).map(m => m.cycle))].sort().reverse();
     if (!cycles.includes(PF.cycle)) PF.cycle = cycles[0] || "";
     const kinds = PF_KINDS.filter(([key]) => models.some(m => m.market === k && m.cycle === PF.cycle && m.kind === key));
     if (!kinds.some(([key]) => key === PF.kind)) PF.kind = (kinds[0] || ["cap"])[0];
     const list = models.filter(m => m.market === k && m.cycle === PF.cycle && m.kind === PF.kind);
     const cap = PF.cap[k];
-    const perf = list.map(m => ({ m, R: pfPerf(k, cap, m.picks.map(p => ({ ...p, amount: cap / m.picks.length, entry_date: p.entry_date || m.start_date })), m.bench, P) }));
+    const perf = list.map(m => ({ m, R: pfPerf(k, cap, m.picks.map(p => ({ ...p, amount: cap / m.picks.length, entry_date: p.entry_date || m.start_date })), m.bench, PL) }));
     view.innerHTML = `
       <div class="note">AASCANS model portfolios: every six months (June and December) the site saves the <b>top 3 by AASCANS score</b>
         of every market-cap band, sector and theme among companies worth at least ₹1,000 Cr ($120 m in the US), and tracks them from then on.
@@ -168,12 +178,12 @@ async function modelsPage() {
           <td class="r">${R.ret != null && R.bret[0] != null ? pfPct(R.ret - R.bret[0]).replace("%", " pts") : "—"}</td></tr>`).join("")}
       </tbody></table></div></section>
       <div id="pf-detail"></div>`;
-    document.querySelectorAll("#pf-k [data-k]").forEach(b => b.onclick = () => { PF.k = b.dataset.k; PF.open = null; draw(); });
+    document.querySelectorAll("#pf-k [data-k]").forEach(b => b.onclick = () => { PF.k = b.dataset.k; PF.open = null; draw(); live(); });
     document.querySelectorAll("#pf-kind [data-kind]").forEach(b => b.onclick = () => { PF.kind = b.dataset.kind; PF.open = null; draw(); });
-    $("#pf-cycle").onchange = e => { PF.cycle = e.target.value; PF.open = null; draw(); };
+    $("#pf-cycle").onchange = e => { PF.cycle = e.target.value; PF.open = null; draw(); live(); };
     $("#pf-cap").onchange = e => { const v = Number(e.target.value); if (v >= 1000) { PF.cap[k] = v; draw(); } };
     document.querySelectorAll("[data-m]").forEach(tr => tr.onclick = () => { PF.open = tr.dataset.m; showDetail(); });
-    const showDetail = async () => {
+    const showDetail = async (still) => {
       const x = perf.find(p => p.m.id === PF.open); if (!x) return;
       const m = x.m;
       $("#pf-detail").innerHTML = pfDetail(k, cap, x.R, `${esc(m.grp)}: AASCANS top 3, picked ${pfCycle(m.cycle)}`,
@@ -192,11 +202,12 @@ async function modelsPage() {
           location.hash = "#/my";
         } catch (e) { alert(e.message); }
       };
-      $("#pf-detail").scrollIntoView({ behavior: "smooth" });
+      if (!still) $("#pf-detail").scrollIntoView({ behavior: "smooth" });
     };
-    if (PF.open) showDetail();
+    if (PF.open) showDetail(quiet);
   };
   draw();
+  liveEvery(first => live());
 }
 
 // ================================================================== My portfolios (login)
@@ -220,7 +231,16 @@ async function myPage() {
   const [{ portfolios }, P, M] = await Promise.all([pfApi("portfolios"), getJSON("data/portfolio/prices.json").catch(() => ({ series: {} })),
     getJSON("data/portfolio/models.json").catch(() => ({ models: [], bench_all: {} }))]);
   const benchOf = p => { const m = (M.models || []).find(x => x.id === p.source); return m ? m.bench : (M.bench_all || {})[p.market] || [["Nifty 50", "^NSEI"]]; };
-  const perf = portfolios.map(p => ({ p, R: pfPerf(p.market, p.capital, p.holdings, benchOf(p), P) }));
+  let PL = P, openP = null;
+  const live = async () => {
+    const syms = portfolios.flatMap(p => p.holdings.map(h => ysym(p.market, h.symbol)).concat(benchOf(p).map(b => b[1])));
+    PL = withLive(P, await liveQuotes(syms));
+    const a = document.activeElement;
+    if (location.hash.startsWith("#/my") && !$("#pf-form").innerHTML.trim() && !(a && view.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName))) draw(true);
+  };
+  const draw = (quiet) => {
+  if (quiet) disposeCharts();
+  const perf = portfolios.map(p => ({ p, R: pfPerf(p.market, p.capital, p.holdings, benchOf(p), PL) }));
   view.innerHTML = `
     <div class="spread"><h2 style="margin:0">My portfolios</h2><div><button class="btn" id="pf-new">+ New portfolio</button>
       <button class="btn" id="pf-pw">Change password</button></div></div>
@@ -238,14 +258,16 @@ async function myPage() {
     const p = portfolios.find(x => x.id === +b.dataset.del);
     if (!confirm(`Delete "${p.name}"? Its tracking stops and it cannot be brought back.`)) return;
     try { await pfApi(`portfolios/${p.id}`, { method: "DELETE", body: {} }); myPage(); } catch (err) { alert(err.message); } });
-  document.querySelectorAll("[data-p]").forEach(tr => tr.onclick = async () => {
-    const x = perf.find(q => q.p.id === +tr.dataset.p);
+  const openDetail = async (id, still) => {
+    const x = perf.find(q => q.p.id === id); if (!x) return; openP = id;
     $("#pf-detail").innerHTML = pfDetail(x.p.market, x.p.capital, x.R, esc(x.p.name),
       `<div class="small muted">${x.p.source && x.p.source !== "custom" ? "Follows an AASCANS model portfolio. " : "Your own selection. "}Benchmarks: ${esc(x.R.B.map(b => b.label).join(" and "))}.</div>`);
     pfWireCompanies(x.p.market);
     await loadECharts(); pfChart("pf-chart", x.p.market, x.R, x.p.capital);
-    $("#pf-detail").scrollIntoView({ behavior: "smooth" });
-  });
+    if (!still) $("#pf-detail").scrollIntoView({ behavior: "smooth" });
+  };
+  document.querySelectorAll("[data-p]").forEach(tr => tr.onclick = () => openDetail(+tr.dataset.p));
+  if (quiet && openP) openDetail(openP, true);
   $("#pf-new").onclick = () => newPortfolioForm();
   $("#pf-pw").onclick = () => { $("#pf-form").innerHTML = `<section class="box" style="max-width:420px"><h3>Change password</h3><form id="pwf">
       <input id="pwo" type="password" placeholder="Current password" autocomplete="current-password" required style="width:100%;margin-bottom:6px">
@@ -254,6 +276,9 @@ async function myPage() {
     $("#pwf").onsubmit = async e => { e.preventDefault();
       try { await pfApi("password", { method: "POST", body: { old: $("#pwo").value, new: $("#pwn").value } }); $("#pwm").textContent = "Saved."; }
       catch (err) { $("#pwm").textContent = err.message; } }; };
+  };
+  draw();
+  if (portfolios.length) liveEvery(first => live());
 }
 
 async function newPortfolioForm() {

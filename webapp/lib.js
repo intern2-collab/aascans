@@ -51,3 +51,35 @@ function axisStyle(extra = {}) { return Object.assign({ axisLine: { lineStyle: {
   axisLabel: { color: css("--muted") } }, extra); }
 function disposeCharts() { while (charts.length) { const c = charts.pop(); try { c.dispose(); } catch (e) {} } }
 window.addEventListener("resize", debounce(() => charts.forEach(c => { try { c.resize(); } catch (e) {} }), 150));
+
+// ---- near-live prices: /live/quote (Yahoo, seconds behind the exchange; kept 30 s on the server).
+// A page asks once a minute while it is open and visible; route changes and closing a popup stop it.
+async function liveQuotes(syms) {
+  syms = [...new Set(syms.filter(Boolean))];
+  const out = {};
+  for (let i = 0; i < syms.length; i += 40) {
+    try { const r = await fetch(`live/quote?s=${encodeURIComponent(syms.slice(i, i + 40).join(","))}`);
+      if (r.ok) Object.assign(out, (await r.json()).q || {}); } catch (e) {}
+  }
+  return out;
+}
+let _liveT = null;
+function liveEvery(fn, ms = 60000) { liveStop(); fn(true); _liveT = setInterval(() => { if (!document.hidden) fn(false); }, ms); }
+function liveStop() { if (_liveT) clearInterval(_liveT); _liveT = null; }
+const liveTime = t => new Date(t * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+// one line: "Live ₹918.80 +7.5% today · 14:18"
+function liveLine(q, cur = "₹") {
+  if (!q) return "";
+  const ch = q.pc ? q.p / q.pc - 1 : null;
+  return `<span class="live" title="Near-live price (seconds to a minute behind the exchange), refreshed every minute; the scan itself uses the scheduled update">Live <b>${esc(cur)}${num(q.p)}</b>${ch != null ? ` <span class="${sign(ch)}">${(ch > 0 ? "+" : "") + (ch * 100).toFixed(2)}% today</span>` : ""} · ${liveTime(q.t)}</span>`;
+}
+// prices.json with today's near-live price added as the latest point of each series (only when it is a newer day
+// than the last close the site has), so portfolio values and returns move during the day
+function withLive(P, quotes) {
+  const S = Object.assign({}, P.series || {}); let at = 0, day = "";
+  for (const [s, q] of Object.entries(quotes)) {
+    const ser = S[s]; if (!q || !ser || !ser.length || q.d <= ser[ser.length - 1][0]) continue;
+    S[s] = ser.concat([[q.d, q.p]]); if (q.t > at) { at = q.t; day = q.d; }
+  }
+  return Object.assign({}, P, { series: S, liveAt: at, liveDay: day });
+}
