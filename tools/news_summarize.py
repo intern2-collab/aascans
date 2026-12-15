@@ -234,6 +234,34 @@ def xml_fields(data: bytes) -> dict:
     return out
 
 
+def xml_lines(f: dict, n=5):
+    """Readable lines from an NSE XBRL disclosure: what kind of event, by whom, the amount, then the filing's own
+    longer explanations. Plumbing (contexts, '...Domain1' members, codes, yes/no flags, dates) is skipped."""
+    junk = re.compile(r"domain$|member$|identifier|instant|measure|symbol|isin|scripcode|nameofthecompany|^whether|"
+                      r"^dateof|^timeof|typeofannouncement|signator|numberof", re.I)
+    out, seen = [], []
+
+    def add(line):
+        key = re.sub(r"\W+", "", line.lower())[:70]
+        if line and not any(key[:50] in s or s[:50] in key for s in seen):
+            seen.append(key)
+            out.append(line)
+    items = [(k, v) for k, v in f.items() if not junk.search(k) and not re.fullmatch(r"\w*Domain\d*|true|false|NA|-|NOTLISTED", v)]
+    kinds = [v.rstrip(".") for k, v in items if re.match(r"TypeOf(?!Event)", k) and len(v) <= 100]
+    kinds = kinds or [v.rstrip(".") for k, v in items if k == "TypeOfEvent"]
+    who = next((v for k, v in items if re.search(r"NameOfAuthority|NameOfTheCounterparty", k) and len(v) <= 160), "") or \
+        next((v for k, v in items if k.endswith("By") and len(v) <= 80), "")
+    amt = next((float(v) for k, v in items if re.search(r"Amount|Consideration|Value", k) and re.fullmatch(r"[\d.]+", v)
+                and float(v) >= 1000), None)
+    first = "; ".join(dict.fromkeys(kinds)) + (f" by {who}" if who else "") + (f" - {crore_text(amt)}" if amt else "")
+    if first.strip():
+        add(first[0].upper() + first[1:] + ".")
+    for k, v in items:
+        if len(v) >= 40 and not re.fullmatch(r"[\d.\s-]+", v) and v != who:
+            add(("Impact: " if "Impact" in k else "") + v)
+    return [l if len(l) <= 300 else l[:297].rsplit(" ", 1)[0] + "…" for l in out[:n]]
+
+
 def crore_text(v_inr: float) -> str:
     cr = v_inr / 1e7
     return f"₹{cr:,.0f} crore" if cr >= 100 else f"₹{cr:,.1f} crore" if cr >= 1 else f"₹{v_inr / 1e5:,.1f} lakh"
@@ -442,11 +470,10 @@ def summarise(item: dict, sec_ua: str = "") -> dict | None:
                 o = order_summary(company, f) if any(k.startswith(("NameOfTheEntityToWhich", "AmountOfTheOrders", "SignificantTerms")) for k in f) else None
                 if o:
                     headline, para, value = o
-                else:                                          # any other structured disclosure: its plain fields
-                    skip = re.compile(r"symbol|isin|scrip|code|identifier|instant|whether|time|date|name ?of ?the ?company|measure|member", re.I)
-                    for k, v in f.items():
-                        if not skip.search(k) and len(v) > 3 and not re.fullmatch(r"[\d.\-]+|true|false", v):
-                            lines.append(f"{re.sub(r'(?<!^)(?=[A-Z])', ' ', k).capitalize()}: {v}")
+                else:                                          # any other structured disclosure: its readable fields
+                    lines += xml_lines(f)
+                    if lines and re.search(r"(?i)xbrl|^(actions?|disclosure|intimation|updates?)\b", title):
+                        headline = lines[0].rstrip(".")[:150]
             elif data:
                 text = pdf_text(data)
                 if len(text.strip()) < 200 and tries < 2:
