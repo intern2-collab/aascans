@@ -136,7 +136,8 @@ LATER_INDEXES = [
     ("news_pending", "CREATE INDEX IF NOT EXISTS news_pending ON news (filed_at) WHERE summary IS NULL"),
     ("news_market", "CREATE INDEX IF NOT EXISTS news_market ON news (market, filed_at)"),
 ]
-MAX_SUMMARIES_PER_RUN = 400       # ~9,600 a day at ~3 rows written each, well inside the 100k a day
+MAX_SUMMARIES_PER_RUN = 300       # the backlog (items older than FRESH_DAYS) per run, ~3 rows written each
+FRESH_DAYS = 2                    # items this new are summarised on every pass, outside that cap
 
 
 def build_indexes(db):
@@ -487,15 +488,17 @@ def store(db, found):
     return new
 
 
-def summarise_pending(db, limit, deadline):
-    """The crux of items without one, newest first (3 tries each)."""
+def summarise_pending(db, limit, deadline, fresh):
+    """The crux of items without one, newest first (3 tries each): fresh = only items from the last FRESH_DAYS,
+    else only older ones (the backlog, e.g. the concall history load)."""
     if limit <= 0:
         return 0
     import news_summarize as NS
-    since = iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=200))
+    now = dt.datetime.now(dt.timezone.utc)
+    lo, hi = (now - dt.timedelta(days=FRESH_DAYS), now + dt.timedelta(days=1)) if fresh else (now - dt.timedelta(days=200), now - dt.timedelta(days=FRESH_DAYS))
     rows = db.q("SELECT id, section, market, symbol, company, title, detail, url, source, sum_tries FROM news "
-                "WHERE summary IS NULL AND COALESCE(sum_tries, 0) < 3 AND filed_at > ? ORDER BY filed_at DESC LIMIT ?",
-                [since, limit])
+                "WHERE summary IS NULL AND COALESCE(sum_tries, 0) < 3 AND filed_at > ? AND filed_at <= ? ORDER BY filed_at DESC LIMIT ?",
+                [iso(lo), iso(hi), limit])
     ua = SEC_UA
     done = 0
 
@@ -566,8 +569,10 @@ def main():
             by = {}
             for x in new:
                 by[x["section"]] = by.get(x["section"], 0) + 1
-            done = summarise_pending(db, min(a.max_summaries, MAX_SUMMARIES_PER_RUN - summed), deadline=max(end, t0 + 240) - 20)
-            summed += done
+            dl = max(end, t0 + 240) - 20
+            done = summarise_pending(db, a.max_summaries, dl, fresh=True)          # today's news first, every pass
+            old = summarise_pending(db, min(a.max_summaries - done, MAX_SUMMARIES_PER_RUN - summed), dl, fresh=False)
+            summed += old; done += old
             db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('polled', ?)", [iso(dt.datetime.now(dt.timezone.utc))])
             if n == 1 or new or done:
                 log(f"[{dt.datetime.now(IST):%H:%M:%S} IST] {len(found)} read, {len(new)} new {by}, {done} summarised, "
