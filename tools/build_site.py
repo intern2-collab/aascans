@@ -157,10 +157,10 @@ def main():
         if s.is_dir():
             shutil.copytree(s, out / "data" / dst)
             meta[dst] = True
-    bk = ROOT / "screeners" / "bank_kpis.json"                       # bank KPIs from presentations (tools/bank_kpis.py)
+    bk = ROOT / "screeners" / "bank_rbi.json"                        # banks' RBI ratios (tools/rbi_banks.py)
     if bk.exists():
         (out / "data").mkdir(exist_ok=True)
-        shutil.copy2(bk, out / "data" / "bank_kpis.json")
+        shutil.copy2(bk, out / "data" / "bank_rbi.json")
     scans = meta.pop("_rows", {})
     plain = meta.pop("_plain", {})
     meta.update(company_files(out, scans, plain))

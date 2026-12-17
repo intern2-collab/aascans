@@ -210,30 +210,60 @@ async function secNote(k, G) {
     </div></section>`;
 }
 
-// ---- banks: GNPA, NNPA, ROA, NIM, CASA, cost of deposits / funds, capital adequacy, quarter by quarter (tools/bank_kpis.py)
-const BANK_KPI = [["gnpa", "Gross NPA", true], ["nnpa", "Net NPA", true], ["roa", "ROA", false], ["nim", "NIM", false], ["casa", "CASA", false],
-  ["cod", "Cost of deposits", true], ["cof", "Cost of funds", true], ["crar", "Capital adequacy", false]];
+// ---- banks: the RBI's bank-by-bank figures from annual accounts (tools/rbi_banks.py -> data/bank_rbi.json), FY = year to March
+const BANK_KPI = [["gnpa", "Gross NPA", true, 2], ["nnpa", "Net NPA", true, 2], ["slip", "Slippage", true, 2], ["roa", "ROA", false, 2],
+  ["roe", "ROE", false, 1], ["nim", "NIM", false, 2], ["casa", "CASA", false, 1], ["cod", "Cost of deposits", true, 2],
+  ["cof", "Cost of funds", true, 2], ["crar", "Capital adequacy", false, 1], ["cd", "Credit / deposit", null, 0]];
+let _bankRbi;
+const bankRbi = () => _bankRbi || (_bankRbi = getJSON("data/bank_rbi.json").catch(() => null));
+function bankSeries(B, key) { return Object.keys(B).sort().filter(y => B[y][key] != null).map(y => [Number(y), B[y][key]]); }
+function bankCell(B, key, low, dp, span = 5) {
+  const xs = bankSeries(B, key);
+  if (!xs.length) return `<td class="r muted">—</td>`;
+  const [y, v] = xs.at(-1), old = xs.find(x => x[0] === y - span), d = old ? v - old[1] : null;
+  const cls = d == null || low == null || Math.abs(d) < 0.005 ? "" : (d < 0) === low ? "pos" : "neg";
+  return `<td class="r" title="${esc(xs.slice(-10).map(x => `FY${String(x[0]).slice(2)} ${x[1].toFixed(dp)}%`).join(" · "))}">${v.toFixed(dp)}%${d == null ? "" :
+    `<div class="tiny ${cls}">${d > 0 ? "+" : ""}${d.toFixed(dp)} vs FY${String(y - span).slice(2)}</div>`}</td>`;
+}
 async function secBankKpis(C) {
-  const D = await getJSON("data/bank_kpis.json").catch(() => null), box = $("#sec-kpi");
+  const D = await bankRbi(), box = $("#sec-kpi");
   if (!D || !box) return;
-  const qn = q => { const [y, m] = q.split("-").map(Number); const fy = m <= 3 ? y : y + 1; return `Q${{ 6: 1, 9: 2, 12: 3, 3: 4 }[m]} FY${String(fy).slice(2)}`; };
-  const rows = C.map(c => [c, D.banks[c.s]]).filter(x => x[1] && Object.keys(x[1].q).length).sort((a, b) => (b[0].s0 || 0) - (a[0].s0 || 0));
+  const rows = C.map(c => [c, D.banks[c.s]]).filter(x => x[1]).sort((a, b) => (b[0].s0 || 0) - (a[0].s0 || 0));
   if (!rows.length) return;
-  const cell = (B, key, lowGood) => {
-    const qs = Object.keys(B.q).sort().reverse(), have = qs.filter(q => B.q[q][key] != null);
-    if (!have.length) return `<td class="r muted">—</td>`;
-    const now = have[0], v = B.q[now][key], old = have.filter(q => q <= String(Number(now.slice(0, 4)) - 4) + now.slice(4)).at(0) || have.at(-1);
-    const o = old !== now ? B.q[old][key] : null, d = o == null ? null : v - o, good = d == null || d === 0 ? "" : (d < 0) === lowGood ? "pos" : "neg";
-    const trend = have.slice().reverse().map(q => `${qn(q)} ${B.q[q][key]}%`).join(" · ");
-    return `<td class="r" title="${esc(trend)}"><a href="${esc(B.q[now].src)}" target="_blank" rel="noopener">${v}%</a>${o == null ? "" :
-      `<div class="tiny ${good}">${d > 0 ? "+" : ""}${d.toFixed(2)} vs ${qn(old)}</div>`}</td>`;
+  const last = Math.max(...D.years.map(Number));
+  const chg = (B, key) => { const xs = bankSeries(B, key), e = xs.at(-1), o = e && xs.find(x => x[0] === e[0] - 5); return e && o && e[0] === last ? e[1] - o[1] : null; };
+  const lb = (title, sub, key, asc, fmt, val = B => chg(B, key)) => {
+    const xs = rows.map(([c, B]) => [c, B, val(B)]).filter(x => x[2] != null).sort((a, b) => asc ? a[2] - b[2] : b[2] - a[2]).slice(0, 5);
+    return card(title, xs.length ? `<table class="lb"><tbody>${xs.map(([c, B, v], i) => `<tr><td class="muted">${i + 1}</td><td><a href="#/co/IN/${encodeURIComponent(c.s)}"><b>${esc(c.s)}</b></a>
+      <span class="muted small">${esc(String(c.n).slice(0, 30))}</span></td><td class="r">${fmt(v, B)}</td></tr>`).join("")}</tbody></table>` : `<div class="muted small">Not enough data.</div>`, sub);
   };
-  box.innerHTML = `<section class="box" style="margin-top:14px"><h3>Bank KPIs, quarter by quarter</h3>
-    <div class="sub">Read by rules from each bank's own investor presentation (highlights slide), latest quarter first, change against the oldest
-      quarter on record up to ~4 years back. Hover a cell for every quarter; click it for the presentation. A blank means the deck did not
-      state that figure plainly. Read ${esc((D.read || "").slice(0, 10))}.</div>
-    <div class="tablewrap"><table><thead><tr><th>Bank</th><th>Latest</th>${BANK_KPI.map(x => `<th class="r">${x[1]}</th>`).join("")}</tr></thead><tbody>
-    ${rows.map(([c, B]) => `<tr><td><a href="#/co/IN/${encodeURIComponent(c.s)}"><b>${esc(c.s)}</b></a> <span class="muted small">${esc(String(c.n).slice(0, 30))}</span></td>
-      <td class="small">${qn(Object.keys(B.q).sort().at(-1))}</td>${BANK_KPI.map(([key, , low]) => cell(B, key, low)).join("")}</tr>`).join("")}
+  const now = (B, k) => (bankSeries(B, k).at(-1) || [])[1];
+  box.innerHTML = `<section class="box" style="margin-top:14px"><h3>Bank KPIs: the RBI's figures, FY${String(last - 9).slice(2)}–FY${String(last).slice(2)}</h3>
+    <div class="sub">Each bank's own annual accounts as compiled by the RBI (Statistical Tables relating to Banks in India), years to March.
+      Under each figure: change over 5 years (green = better). Hover a cell for 10 years. Gross NPA % = gross NPAs / gross advances;
+      slippage = new NPAs in the year / last year's advances. The RBI publishes once a year, about nine months after March;
+      quarterly figures from the results filings follow.</div>
+    <div class="grid g2" style="margin:8px 0">
+      ${lb("Asset quality improving most", "Fall in gross NPA %, 5 years", "gnpa", true, (v, B) => `${v.toFixed(2)} pts <span class="muted small">→ ${now(B, "gnpa").toFixed(2)}%</span>`)}
+      ${lb("CASA rising", "Change in the share of current and savings deposits, 5 years", "casa", false, (v, B) => `${v > 0 ? "+" : ""}${v.toFixed(1)} pts <span class="muted small">→ ${now(B, "casa").toFixed(1)}%</span>`)}
+      ${lb("ROA improving most", "Change in return on assets, 5 years", "roa", false, (v, B) => `${v > 0 ? "+" : ""}${v.toFixed(2)} pts <span class="muted small">→ ${now(B, "roa").toFixed(2)}%</span>`)}
+      ${lb("Cheapest deposits", `Cost of deposits, FY${String(last).slice(2)}`, "cod", true, v => `${v.toFixed(2)}%`, B => { const e = bankSeries(B, "cod").at(-1); return e && e[0] === last ? e[1] : null; })}
+    </div>
+    <div class="tablewrap"><table><thead><tr><th>Bank</th>${BANK_KPI.map(x => `<th class="r">${x[1]}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map(([c, B]) => `<tr><td><a href="#/co/IN/${encodeURIComponent(c.s)}"><b>${esc(c.s)}</b></a> <div class="tiny muted">${esc(String(c.n).slice(0, 34))}</div></td>
+      ${BANK_KPI.map(([k, , low, dp]) => bankCell(B, k, low, dp)).join("")}</tr>`).join("")}
+    </tbody></table></div><div class="tiny muted">Source: RBI, data.rbi.org.in; read ${esc(D.read)}.</div></section>`;
+}
+
+// the same figures on a bank's own company page
+async function bankKpiCard(sym, el) {
+  const D = await bankRbi(), B = D && D.banks[sym];
+  if (!B || !el) return;
+  const last = Math.max(...Object.keys(B).map(Number));
+  el.innerHTML = `<section class="box" style="margin-top:14px"><h3>Bank KPIs, FY${String(last - 9).slice(2)}–FY${String(last).slice(2)} (RBI)</h3>
+    <div class="sub">Each year to March, from the RBI's bank-wise tables. Hover for the yearly values; change over 5 years beneath (green = better).</div>
+    <div class="tablewrap"><table><thead><tr>${BANK_KPI.map(x => `<th class="r">${x[1]}</th>`).join("")}</tr></thead><tbody><tr>${BANK_KPI.map(([k, , low, dp]) => bankCell(B, k, low, dp)).join("")}</tr></tbody></table></div>
+    <div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>FY</th>${BANK_KPI.map(x => `<th class="r">${x[1]}</th>`).join("")}</tr></thead><tbody>
+    ${Object.keys(B).sort().reverse().slice(0, 10).map(y => `<tr><td>FY${y.slice(2)}</td>${BANK_KPI.map(([k, , , dp]) => `<td class="r">${B[y][k] == null ? "—" : B[y][k].toFixed(dp) + "%"}</td>`).join("")}</tr>`).join("")}
     </tbody></table></div></section>`;
 }

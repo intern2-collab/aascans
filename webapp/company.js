@@ -72,6 +72,7 @@ async function companyPage(mkt, sym) {
   ${row ? `<div class="grid kpis">${[["Market Cap (Cr)", "Market cap (₹ cr)"], ["Market Cap", "Market cap"], ["Price", "Price"], ["P/E", "P/E"], ["PEG", "PEG"], ["P/B", "P/B"], ["ROE %", "ROE %"], ["ROCE %", "ROCE %"],
       ["D/E", "Debt / equity"], ["Debt (Cr)", "Debt (₹ cr)"], ["Debt", "Debt"], ["OPM %", "Op. margin %"], ...own].filter(([c]) => ix[c] != null).map(([c, t]) => `<div class="kpi"><div class="tiny muted">${t}</div><div class="mid num">${show(c)}</div></div>`).join("")}</div>`
     : `<div class="note">No fundamentals for ${esc(sym)} in the screener (fund, recent listing or outside its list).</div>`}
+  <div id="co-bank"></div>
   <div class="section-title">Filings & news <a class="tiny" href="#/news">all news ↗</a></div><div class="box" id="co-news"><span class="muted small">Loading…</span></div>
 
 
@@ -168,6 +169,7 @@ async function companyPage(mkt, sym) {
       }).catch(() => {});
     }
   }
+  if (mkt === "IN") bankKpiCard(sym, $("#co-bank"));
   const ys = mkt === "IN" ? sym + ".NS" : sym.replace(/\./g, "-");
   liveEvery(async () => { const q = (await liveQuotes([ys]))[ys], el = $("#co-live"); if (el && q) { el.hidden = false; el.innerHTML = liveLine(q, mkt === "IN" ? "₹" : "$"); } });
 }
