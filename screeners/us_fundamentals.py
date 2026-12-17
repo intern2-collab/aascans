@@ -598,6 +598,7 @@ def metrics_for(ticker):
         "OPM_trend": f"{op[0]}/{op[1]}", "Sales_trend": f"{sl[0]}/{sl[1]}",
         "Profit_trend": f"{pf[0]}/{pf[1]}",
         "DE": de, "DE_why": de_why, "Debt": debt(anchor) if anchor else None,
+        "DebtS": [debt(anchor - k) if anchor else None for k in range(NYEARS)],   # total debt at each year end, newest first
         "LatestQuarter": newest,
         "LatestRevWhy": q["Rev"].get("why"), "LatestProfitWhy": q["Profit"].get("why"),
         "sic": sic,

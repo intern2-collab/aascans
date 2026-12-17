@@ -835,6 +835,15 @@ class ScreenerFetcher:
         roce_ser = [_roce_roe_year(i)[0] for i in range(1, NYEARS + 1)]
         roe_ser  = [_roce_roe_year(i)[1] for i in range(1, NYEARS + 1)]
         roa_ser  = [_roce_roe_year(i)[2] for i in range(1, NYEARS + 1)]
+        # borrowings (and, for lenders, deposits) at each year end, matched to the P&L year by its label
+        def _bs_series(key):
+            out = []
+            for i in range(1, NYEARS + 1):
+                _b = bs_by_year.get(yearly_pnl[-i]["Period"]) if len(yearly_pnl) >= i else None
+                out.append(((_b.get(key) or 0) if key == "Borrowings" else _b.get(key)) if _b else None)
+            return out
+        debt_ser = _bs_series("Borrowings")
+        dep_ser  = _bs_series("Deposits") if is_financial else [None] * NYEARS
 
         # annual OPM / Sales / Profit series (newest first)
         def _annual_series(*keys):
@@ -941,6 +950,9 @@ class ScreenerFetcher:
             "ROA %":    _c(roa_ser[0]),
             "ROA FY0":  _c(roa_ser[0]), "ROA FY-1": _c(roa_ser[1]), "ROA FY-2": _c(roa_ser[2]),
             "ROA FY-3": _c(roa_ser[3]), "ROA FY-4": _c(roa_ser[4]), "ROA FY-5": _c(roa_ser[5]),
+            # added Dec 2026: borrowings at each year end (who is reducing debt) and, for lenders, deposits
+            **{f"Debt FY{'' if k == 0 else '-'}{k}": _c(debt_ser[k]) for k in range(6)},
+            **{f"Deposits FY{'' if k == 0 else '-'}{k}": _c(dep_ser[k]) for k in range(6)},
         }
         if curr_sh and row["Promoter %"] in ("", None):
             row["Promoter %"] = 0.0                  # no promoter row: professionally managed company

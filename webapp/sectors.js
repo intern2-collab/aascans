@@ -33,7 +33,7 @@ function secGroups(k, T) {
       s0: secNum(v(r, "Sales FY0")), s4: secNum(v(r, "Sales FY-4")), s5: secNum(v(r, "Sales FY-5")),
       o0: secNum(v(r, "OPM FY0")), o4: secNum(v(r, "OPM FY-4")), r0: secNum(v(r, "ROCE FY0")), r4: secNum(v(r, "ROCE FY-4")),
       c5: secNum(v(r, "Sales CAGR 5Y %")), c3: secNum(v(r, "Sales CAGR 3Y %")), p5: secNum(v(r, "Profit CAGR 5Y %")),
-      de: secNum(v(r, "D/E")), fy: v(r, "Latest FY"), a0: secNum(v(r, "ROA FY0")), a4: secNum(v(r, "ROA FY-4")),
+      de: secNum(v(r, "D/E")), fy: v(r, "Latest FY"), d0: secNum(v(r, "Debt FY0")), d4: secNum(v(r, "Debt FY-4")), a0: secNum(v(r, "ROA FY0")), a4: secNum(v(r, "ROA FY-4")),
       fin: !!v(r, "Financial Co") && v(r, "Financial Co") !== "NO" });
   }
   for (const G of g.values()) {
@@ -48,6 +48,7 @@ function secGroups(k, T) {
       c.do = c.o0 != null && c.o4 != null ? c.o0 - c.o4 : null;
       c.dr = c.r0 != null && c.r4 != null ? c.r0 - c.r4 : null;
       c.da = c.a0 != null && c.a4 != null ? c.a0 - c.a4 : null;
+      c.ddp = !c.fin && c.d0 != null && c.d4 != null && c.d4 > 0 ? (c.d0 / c.d4 - 1) * 100 : null;   // debt change over 4 years, %
     });
     G.fin = C.filter(c => c.fin).length > C.length / 2;                  // lenders / insurers: operating margin means little
     G.tot = tot0 || null;
@@ -63,6 +64,9 @@ function secGroups(k, T) {
     G.struct = sh.length < 3 ? "Too few companies" : t1 >= 0.5 ? "Dominant leader" : t2 >= 0.7 && (sh[1] || 0) >= 0.15 ? "Duopoly"
       : t4 >= 0.6 ? "Oligopoly" : G.hhi < 1000 ? "Fragmented" : "Moderately concentrated";
     G.t2 = t2; G.t4 = t4;
+    G.hasDebt = C.some(c => c.d0 != null);
+    const dd = C.filter(c => !c.fin && c.d0 != null && c.d4 != null);
+    G.debt0 = dd.reduce((a, c) => a + c.d0, 0); G.debt4 = dd.reduce((a, c) => a + c.d4, 0);
     G.gainer = [...C].filter(c => c.dsh != null).sort((a, b) => b.dsh - a.dsh)[0] || null;
   }
   return [...g.values()];
@@ -138,24 +142,31 @@ function sectorPage(k, G, T) {
         : board("Expanding margins", top("do", 5, false, c => real(c) && c.do > 0), c => `${secPP(c.do)} pts <span class="muted small">→ ${c.o0}%</span>`, "Operating margin now vs 4 years earlier (companies with 0.5%+ of the group's sales)")}
       ${board("Fastest sales growth", top("c5", 5, false, real), c => `${pctP(c.c5, 1)}/yr <span class="muted small">3y ${c.c3 == null ? "—" : pctP(c.c3, 0)}</span>`, "Sales CAGR, 5 years (3 years alongside)")}
       ${board("Fastest profit growth", top("p5", 5, false, real), c => `${pctP(c.p5, 1)}/yr`, "Profit CAGR, 5 years")}
+      ${G.fin ? "" : G.hasDebt ? board("Reducing debt", top("ddp", 5, true, c => real(c) && c.ddp < 0 && c.d4 - c.d0 >= 0.01 * (c.s0 || 0)),
+          c => `${pctP(c.ddp, 0)} <span class="muted small">${secMoney(k, c.d4)} → ${secMoney(k, c.d0)}</span>`,
+          `Borrowings now vs 4 years earlier (cut by at least 1% of sales). Group: ${secMoney(k, G.debt4)} → ${secMoney(k, G.debt0)}; debt-free now: ${C.filter(c => c.d0 === 0).length} of ${C.filter(c => c.d0 != null).length}`)
+        : board("Reducing debt", [], () => "", "Debt history arrives with the next monthly screener refresh")}
       ${board("Improving returns (ROCE)", top("dr", 5, false, c => real(c) && c.dr > 0), c => `${secPP(c.dr)} pts <span class="muted small">→ ${c.r0}%</span>`, "ROCE now vs 4 years earlier")}
     </div>
-    <section class="box" style="margin-top:14px"><h3>Company events, last 6 months</h3>
-      <div class="sub">From the filings and news on this site, tagged by rules: product launches, new markets / exports, capacity and new plants, regulatory approvals, order wins, M&A.
-        Who is reducing debt comes with the debt history (next phase).</div><div id="sec-ev" class="grid g2"><div class="loading">Loading events…</div></div></section>
+    <section class="box" style="margin-top:14px"><h3 id="sec-ev-h">Company events</h3>
+      <div class="sub">From the filings and news on this site, tagged by rules: product launches, new markets / exports, capacity and new plants, regulatory approvals, order wins, M&A and joint ventures.
+        ${M === "IN" ? "India's record starts where this site's filings feed does (NSE keeps only the current day) and grows to six months; " : ""}one company's several filings on the same day count once.
+</div><div id="sec-ev" class="grid g2"><div class="loading">Loading events…</div></div></section>
     <section class="box" style="margin-top:14px"><h3>All companies</h3><div class="tablewrap"><table><thead><tr><th>Company</th>
       <th class="r">Sales (latest FY)</th><th class="r">Share now</th><th class="r">Share 5y ago</th><th class="r">Change (pts)</th>
-      <th class="r">Sales growth 5y</th><th class="r">${G.fin ? "ROA" : "OPM"}</th><th class="r">${G.fin ? "ROA" : "OPM"} change 4y</th><th class="r">ROCE</th><th class="r">ROCE change 4y</th><th class="r">D/E</th></tr></thead><tbody>
+      <th class="r">Sales growth 5y</th><th class="r">${G.fin ? "ROA" : "OPM"}</th><th class="r">${G.fin ? "ROA" : "OPM"} change 4y</th><th class="r">ROCE</th><th class="r">ROCE change 4y</th><th class="r">D/E</th><th class="r">Debt change 4y</th></tr></thead><tbody>
       ${[...C].sort((a, b) => (b.s0 || 0) - (a.s0 || 0)).map(c => `<tr class="click" data-co="${esc(c.s)}"><td><b>${esc(c.s)}</b> <span class="muted small">${esc(String(c.n).slice(0, 40))}</span>${c.sub ? `<div class="tiny muted">${esc(c.sub)}</div>` : ""}</td>
         <td class="r num">${secMoney(k, c.s0)}</td><td class="r">${secPct(c.sh)}</td><td class="r">${secPct(c.sh5)}</td><td class="r">${secPP(c.dsh)}</td>
         <td class="r">${c.c5 == null ? "—" : pctP(c.c5, 1)}</td>${G.fin ? `<td class="r">${c.a0 == null ? "—" : c.a0 + "%"}</td><td class="r">${secPP(c.da, 2)}</td>` : `<td class="r">${c.o0 == null ? "—" : c.o0 + "%"}</td><td class="r">${secPP(c.do)}</td>`}
-        <td class="r">${c.r0 == null ? "—" : c.r0 + "%"}</td><td class="r">${secPP(c.dr)}</td><td class="r">${c.de == null ? "—" : c.de}</td></tr>`).join("")}
+        <td class="r">${c.r0 == null ? "—" : c.r0 + "%"}</td><td class="r">${secPP(c.dr)}</td><td class="r">${c.de == null ? "—" : c.de}</td><td class="r">${c.ddp == null ? (c.d0 === 0 ? "debt-free" : "—") : pctP(c.ddp, 0)}</td></tr>`).join("")}
       </tbody></table></div></section>`;
   document.querySelectorAll("[data-co]").forEach(tr => tr.onclick = () => (location.hash = `#/co/${M}/${encodeURIComponent(tr.dataset.co)}`));
   // events: one request per market (cached 10 min at the edge), filtered to this group's companies here
   const syms = new Set(C.map(c => c.s));
   getJSON(`api/events?market=${M}&days=180`).then(E => {
     const ev = (E.items || []).filter(x => syms.has(x[1]));
+    const ds = (E.items || []).map(x => x[2]).sort(), from = ds.length ? ds[Math.floor(ds.length * 0.02)].slice(0, 10) : "";   // where the record is steady
+    const h = $("#sec-ev-h"); if (h && from) h.textContent = `Company events since ${from}`;
     const seen = new Set(), by = {};
     for (const [tag, s, at, head, url] of ev) {
       const key = `${tag}|${s}|${at.slice(0, 10)}`; if (seen.has(key)) continue; seen.add(key);
@@ -166,6 +177,6 @@ function sectorPage(k, G, T) {
     $("#sec-ev").innerHTML = SEC_TAGS.map(([tag, t]) => `<div><h4 style="margin:6px 0">${t} <span class="muted small">${(by[tag] || []).length}${most(tag)}</span></h4>
       ${(by[tag] || []).slice(0, 8).map(x => `<div class="small" style="margin:3px 0"><span class="muted">${esc(x.at.slice(0, 10))}</span> ${co(x.s)}
         ${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(String(x.head || "").slice(0, 120))}</a>` : esc(String(x.head || "").slice(0, 120))}</div>`).join("")
-      || `<div class="muted small">None in the last 6 months.</div>`}</div>`).join("");
+      || `<div class="muted small">None so far.</div>`}</div>`).join("");
   }).catch(e => { $("#sec-ev").innerHTML = `<div class="muted small">Events could not load (${esc(e.message)}).</div>`; });
 }

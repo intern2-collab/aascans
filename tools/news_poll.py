@@ -644,6 +644,10 @@ def one_off_cleanups(db):
         db.q("DELETE FROM news_tags WHERE market = 'US' AND tag = 'order'")
         log(f"event tags v2: {tag_backlog(db)} checked")
         db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('tags-v2-us-orders', ?)", [iso(dt.datetime.now(dt.timezone.utc))])
+    if "tags-v3" not in done:                     # M&A / JVs read from any filing, covering-letter openings skipped: re-tag all
+        db.q("DELETE FROM news_tags")
+        log(f"event tags v3: {tag_backlog(db)} tagged")
+        db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('tags-v3', ?)", [iso(dt.datetime.now(dt.timezone.utc))])
     key = f"rereads-{NS.MODEL}"
     if key in done:
         return

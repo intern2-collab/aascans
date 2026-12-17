@@ -289,6 +289,10 @@ def build_row(ticker, hist, today):
     row["Debt"] = (_money(_d) if _d else 0) if isinstance(_d, (int, float)) else (
         "n/a: bank / insurer (borrowing is the business)" if m.get("financial") else
         ("n/a: debt not tagged in the latest 10-K" if m.get("latest_fy") else na_err))
+    # added Dec 2026: total debt at each year end (who is reducing debt)
+    for k, v in enumerate((m.get("DebtS") or [None] * 6)[:6]):
+        row[f"Debt FY{'' if k == 0 else '-'}{k}"] = ("" if m.get("financial") else
+                                                     (_money(v) if v else 0) if isinstance(v, (int, float)) else "")
     row["_flags"] = flags
     return row
 

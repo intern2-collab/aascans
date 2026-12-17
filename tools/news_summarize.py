@@ -633,6 +633,16 @@ EVENT_RULES = [
         r"(approval|licen[cs]e|nod) from (the )?(US ?FDA|FDA|EMA|MHRA|RBI|IRDAI|DGCA|PFRDA|NHB|TRAI|PNGRB|CERC|DCGI|CDSCO))\b", re.I),
      re.compile(r"\b(warning letter|import alert|form 483|observations?|OAI|rejected|refus(al|ed)|complete response letter)\b", re.I)),
 ]
+EVENT_RULES.append(("mna", "Acquisition / M&A / JV", re.compile(
+        r"\b(acqui(re|res|red|ring|sition)s?|merger|amalgamation|demerger|scheme of arrangement|joint venture|\bJV\b|"
+        r"in partnership with|consortium|join(s|ed)? [\w ,&.\-]{0,60}\bin (a |an )?(landmark |strategic |historic )?(agreement|partnership|venture)|strategic (partnership|alliance)|stake (purchase|acquisition)|(buy|buys|bought|picks? up) (a )?[\d.]+% stake|"
+        r"(signs?|signed|executes?|executed) (a |an )?(definitive |binding )?(agreement|contract) (with|to acquire))\b", re.I),
+     re.compile(r"\b(takeover regulations|SAST|regulation (29|31)|pledge|encumbrance|creeping|disclosure of shareholding|"
+                r"buy-?back|acquisition of shares by (promoter|director)|ESOP|loan agreement|credit agreement|lease agreement|land|plot|premises|office space|property)\b", re.I)))
+# opening phrases of covering letters, dropped so the release's own title is what the rules read
+EVENT_BOILER = re.compile(r"^(please find (enclosed|attached)|we (are )?(enclos(e|ing)|attach(ing)?|submit(ting)?)|encl(osure)?s?[:.]|"
+                          r"website[:.]|(a |the )?(press|media) release|in continuation|pursuant to|this is to inform|further to|with reference to|ref[:.])[^.:]*?"
+                          r"(titled|captioned|regarding|on|:)\s*", re.I)
 EVENT_SECTION = {"orders": ("order", "Order win"), "mna": ("mna", "Acquisition / M&A")}
 EVENT_NOT_ORDER = re.compile(r"action\(s\)|orders? passed|penalt|court|tribunal|demand|show cause|GST|tax|arbitra|insolvency", re.I)
 EVENT_NOT_MNA = re.compile(r"takeover regulations|SAST|regulation (29|31)|pledge|encumbrance|creeping|disclosure of shareholding", re.I)
@@ -649,7 +659,10 @@ def event_tags(section: str, title: str, headline: str = "", summary: str = "", 
         return []
     head = f"{title or ''} {headline or ''}"
     out = []
-    first = re.split(r"(?<=[.!?])\s", (summary or "").strip(), maxsplit=1)[0][:260]      # the summary's opening sentence only
+    sm = re.sub(r"\s+", " ", (summary or "")).strip()
+    for _ in range(2):                                   # covering-letter openings: read what the release is titled
+        sm = EVENT_BOILER.sub("", sm, count=1).lstrip("\"'“”‘’ ")
+    first = re.split(r"(?<=[.!?])\s", sm, maxsplit=1)[0][:260]      # the summary's opening sentence only
     if section == "orders" and not EVENT_NOT_ORDER.search(head):
         us = f"{headline or ''} {first}"
         if market != "US" or (EVENT_US_ORDER.search(us) and not EVENT_US_NOT_ORDER.search(us)):
@@ -661,6 +674,7 @@ def event_tags(section: str, title: str, headline: str = "", summary: str = "", 
     text = f"{head} {first}"
     for key, _, yes, no in EVENT_RULES:
         m = yes.search(text)
-        if m and not no.search(text):
+        if m and not no.search(text) and key not in out and not (key == "mna" and (section in ("orders", "concalls")
+                                                                               or EVENT_NOT_MNA.search(head))):
             out.append(key)
     return out
