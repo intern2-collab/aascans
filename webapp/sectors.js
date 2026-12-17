@@ -135,6 +135,7 @@ function sectorPage(k, G, T) {
     </div>
     ${card("Market share: the largest companies", bars || `<div class="muted small">No sales data.</div>`, "Bar = share of the group's sales in the latest year; thin mark = share 5 years earlier; (pts) = change. "
       + "Consolidated sales: a parent that consolidates a listed subsidiary (e.g. Grasim with UltraTech) counts the subsidiary's sales too, and conglomerates count all their businesses.")}
+    <div id="sec-note"></div><div id="sec-kpi"></div>
     <div class="grid g2" style="margin-top:14px">
       ${board("Gaining market share", top("dsh", 5, false, c => c.dsh > 0), c => `${secPP(c.dsh)} pts`, "Change in share of the group's sales over 5 years")}
       ${board("Losing market share", top("dsh", 5, true, c => c.dsh < 0), c => `${secPP(c.dsh)} pts`, "Same measure, largest falls")}
@@ -161,6 +162,8 @@ function sectorPage(k, G, T) {
         <td class="r">${c.r0 == null ? "—" : c.r0 + "%"}</td><td class="r">${secPP(c.dr)}</td><td class="r">${c.de == null ? "—" : c.de}</td><td class="r">${c.ddp == null ? (c.d0 === 0 ? "debt-free" : "—") : pctP(c.ddp, 0)}</td></tr>`).join("")}
       </tbody></table></div></section>`;
   document.querySelectorAll("[data-co]").forEach(tr => tr.onclick = () => (location.hash = `#/co/${M}/${encodeURIComponent(tr.dataset.co)}`));
+  secNote(k, G);
+  if (k === "in" && G.parent === "Banks") secBankKpis(C);
   // events: one request per market (cached 10 min at the edge), filtered to this group's companies here
   const syms = new Set(C.map(c => c.s));
   getJSON(`api/events?market=${M}&days=180`).then(E => {
@@ -179,4 +182,58 @@ function sectorPage(k, G, T) {
         ${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(String(x.head || "").slice(0, 120))}</a>` : esc(String(x.head || "").slice(0, 120))}</div>`).join("")
       || `<div class="muted small">None so far.</div>`}</div>`).join("");
   }).catch(e => { $("#sec-ev").innerHTML = `<div class="muted small">Events could not load (${esc(e.message)}).</div>`; });
+}
+
+
+// ---- the specialist's view: Porter's five forces, structure, government support, what to track (written notes)
+const SEC_FORCES = [["rivalry", "Rivalry among existing companies"], ["new_entrants", "Threat of new entrants"], ["substitutes", "Threat of substitutes"],
+  ["buyer_power", "Bargaining power of buyers"], ["supplier_power", "Bargaining power of suppliers"]];
+async function secNote(k, G) {
+  const N = await getJSON("sector_notes.json").catch(() => null), box = $("#sec-note");
+  if (!N || !box) return;
+  const n = N[k][G.name] || N[k][G.parent] || (k === "us" ? N.us[G.sector] : null);
+  if (!n) return;
+  const of = N[k][G.name] ? G.name : N[k][G.parent] ? G.parent : G.sector;
+  const lvl = r => `<span class="pill ${r === "High" ? "neg" : r === "Low" ? "pos" : ""}">${esc(r)}</span>`;
+  const ul = xs => `<ul class="nl">${(xs || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  box.innerHTML = `<section class="box" style="margin-top:14px"><h3>${esc(n.analyst)}'s view: ${esc(of)}</h3>
+    <div class="sub">Written ${esc(N.meta.written)} from general industry knowledge to mid-2026 and reviewed every six months. Policy details
+      change: check the source before relying on one. Not investment advice.</div>
+    <p>${esc(n.summary)}</p>
+    <div class="grid g2">
+      <div><h4>Porter's five forces</h4><table class="lb"><tbody>${SEC_FORCES.map(([key, t]) => n.forces && n.forces[key]
+        ? `<tr><td>${t}</td><td>${lvl(n.forces[key][0])}</td><td class="small muted">${esc(n.forces[key][1])}</td></tr>` : "").join("")}</tbody></table>
+        <h4>Market structure</h4><p class="small">${esc(n.structure)}</p></div>
+      <div><h4>Government support, incentives and rules</h4>${ul(n.govt)}
+        <h4>What a specialist tracks for every company</h4>${ul(n.kpis)}
+        <h4>Watch</h4>${ul(n.watch)}</div>
+    </div></section>`;
+}
+
+// ---- banks: GNPA, NNPA, ROA, NIM, CASA, cost of deposits / funds, capital adequacy, quarter by quarter (tools/bank_kpis.py)
+const BANK_KPI = [["gnpa", "Gross NPA", true], ["nnpa", "Net NPA", true], ["roa", "ROA", false], ["nim", "NIM", false], ["casa", "CASA", false],
+  ["cod", "Cost of deposits", true], ["cof", "Cost of funds", true], ["crar", "Capital adequacy", false]];
+async function secBankKpis(C) {
+  const D = await getJSON("data/bank_kpis.json").catch(() => null), box = $("#sec-kpi");
+  if (!D || !box) return;
+  const qn = q => { const [y, m] = q.split("-").map(Number); const fy = m <= 3 ? y : y + 1; return `Q${{ 6: 1, 9: 2, 12: 3, 3: 4 }[m]} FY${String(fy).slice(2)}`; };
+  const rows = C.map(c => [c, D.banks[c.s]]).filter(x => x[1] && Object.keys(x[1].q).length).sort((a, b) => (b[0].s0 || 0) - (a[0].s0 || 0));
+  if (!rows.length) return;
+  const cell = (B, key, lowGood) => {
+    const qs = Object.keys(B.q).sort().reverse(), have = qs.filter(q => B.q[q][key] != null);
+    if (!have.length) return `<td class="r muted">—</td>`;
+    const now = have[0], v = B.q[now][key], old = have.filter(q => q <= String(Number(now.slice(0, 4)) - 4) + now.slice(4)).at(0) || have.at(-1);
+    const o = old !== now ? B.q[old][key] : null, d = o == null ? null : v - o, good = d == null || d === 0 ? "" : (d < 0) === lowGood ? "pos" : "neg";
+    const trend = have.slice().reverse().map(q => `${qn(q)} ${B.q[q][key]}%`).join(" · ");
+    return `<td class="r" title="${esc(trend)}"><a href="${esc(B.q[now].src)}" target="_blank" rel="noopener">${v}%</a>${o == null ? "" :
+      `<div class="tiny ${good}">${d > 0 ? "+" : ""}${d.toFixed(2)} vs ${qn(old)}</div>`}</td>`;
+  };
+  box.innerHTML = `<section class="box" style="margin-top:14px"><h3>Bank KPIs, quarter by quarter</h3>
+    <div class="sub">Read by rules from each bank's own investor presentation (highlights slide), latest quarter first, change against the oldest
+      quarter on record up to ~4 years back. Hover a cell for every quarter; click it for the presentation. A blank means the deck did not
+      state that figure plainly. Read ${esc((D.read || "").slice(0, 10))}.</div>
+    <div class="tablewrap"><table><thead><tr><th>Bank</th><th>Latest</th>${BANK_KPI.map(x => `<th class="r">${x[1]}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map(([c, B]) => `<tr><td><a href="#/co/IN/${encodeURIComponent(c.s)}"><b>${esc(c.s)}</b></a> <span class="muted small">${esc(String(c.n).slice(0, 30))}</span></td>
+      <td class="small">${qn(Object.keys(B.q).sort().at(-1))}</td>${BANK_KPI.map(([key, , low]) => cell(B, key, low)).join("")}</tr>`).join("")}
+    </tbody></table></div></section>`;
 }

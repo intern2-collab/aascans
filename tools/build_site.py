@@ -17,7 +17,7 @@ import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STATIC = ["index.html", "style.css", "app.js", "lib.js", "sgc.js", "screener.js", "company.js", "portfolio.js", "news.js", "sectors.js", "themes.json"]
+STATIC = ["index.html", "style.css", "app.js", "lib.js", "sgc.js", "screener.js", "company.js", "portfolio.js", "news.js", "sectors.js", "sector_notes.json", "themes.json"]
 TIMEFRAMES = ("weekly", "daily")
 
 
@@ -157,6 +157,10 @@ def main():
         if s.is_dir():
             shutil.copytree(s, out / "data" / dst)
             meta[dst] = True
+    bk = ROOT / "screeners" / "bank_kpis.json"                       # bank KPIs from presentations (tools/bank_kpis.py)
+    if bk.exists():
+        (out / "data").mkdir(exist_ok=True)
+        shutil.copy2(bk, out / "data" / "bank_kpis.json")
     scans = meta.pop("_rows", {})
     plain = meta.pop("_plain", {})
     meta.update(company_files(out, scans, plain))

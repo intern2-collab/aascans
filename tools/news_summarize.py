@@ -675,6 +675,6 @@ def event_tags(section: str, title: str, headline: str = "", summary: str = "", 
     for key, _, yes, no in EVENT_RULES:
         m = yes.search(text)
         if m and not no.search(text) and key not in out and not (key == "mna" and (section in ("orders", "concalls")
-                                                                               or EVENT_NOT_MNA.search(head))):
+                                                                               or EVENT_NOT_MNA.search(head) or re.search(r"clarification", head, re.I))):
             out.append(key)
     return out
