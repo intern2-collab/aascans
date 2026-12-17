@@ -26,4 +26,6 @@ CREATE TABLE IF NOT EXISTS news (id TEXT PRIMARY KEY, section TEXT NOT NULL, mar
 CREATE INDEX IF NOT EXISTS news_section ON news (section, filed_at);
 CREATE INDEX IF NOT EXISTS news_symbol ON news (market, symbol, filed_at);
 CREATE INDEX IF NOT EXISTS news_filed ON news (filed_at);
-CREATE TABLE IF NOT EXISTS news_meta (k TEXT PRIMARY KEY, v TEXT);   -- more news indexes: tools/news_poll.py LATER_INDEXES
+CREATE TABLE IF NOT EXISTS news_meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS news_tags (id TEXT NOT NULL, tag TEXT NOT NULL, market TEXT, symbol TEXT, filed_at TEXT, PRIMARY KEY (id, tag));
+CREATE INDEX IF NOT EXISTS news_tags_mkt ON news_tags (market, filed_at);   -- more news indexes: tools/news_poll.py LATER_INDEXES

@@ -605,3 +605,56 @@ def summarise(item: dict, sec_ua: str = "") -> dict | None:
         imp = 1
     return {"headline": headline[:160], "summary": "\n".join(lines)[:1500], "section": sec,
             "importance": max(1, min(5, imp)), "company": item.get("company") or ""}
+
+
+# ------------------------------------------------------------------ company events (sector pages): rules, no AI
+# Precision over recall: an item is tagged only when its title / headline / opening says so plainly.
+EVENT_RULES = [
+    ("launch", "Product launch", re.compile(
+        r"\b(launch(es|ed|ing)?|unveil(s|ed|ing)?|roll(s|ed)? out|introduc(es|ed|ing) (a |an |its |the )?new|new product|"
+        r"commercial(ly)? launch|debut(s|ed)?)\b", re.I),
+     re.compile(r"\b(buy-?back|IPO|QIP|OFS|offer for sale|rights issue|NCD|debenture|bond|ESOP|ESOS|warrant|share issue|"
+                r"launch(ed)? (of )?(the )?(issue|offer)|investigation|probe|attack|missile|satellite)\b", re.I)),
+    ("market", "New market / exports", re.compile(
+        r"\b(export (order|contract)s?|enter(s|ed|ing)? (the |into )?[\w\-& ]{0,30}markets?|forays? into|foray(s|ed)? into|"
+        r"new (geograph(y|ies)|markets?|territor(y|ies))|international (expansion|foray)|overseas (order|market|expansion)|"
+        r"first (export|order|shipment)|(sets? up|incorporat(es|ed|ion of)) (a )?(wholly[- ]owned )?(step[- ]down )?subsidiary in)\b", re.I),
+     re.compile(r"\b(stock market|share market|capital market|markets? (regulator|cap|value|share price)|market cap|bear market|"
+                r"bull market|primary market|debt market|money market|market maker)\b", re.I)),
+    ("capacity", "Capacity / new plant", re.compile(
+        r"\b(capacity (expansion|addition|enhancement|increase)|expan(d|ds|ded|ding|sion of) (its |the )?(manufacturing )?"
+        r"(capacity|plant|facility|unit)|commission(s|ed|ing)? (of )?(the |a |its )?(new |additional )?(plant|unit|line|facility|"
+        r"capacity|kiln|furnace)|commencement of commercial (production|operations)|commercial (production|operations?) (at|of|from)|"
+        r"new (plant|facility|factory|manufacturing (unit|facility))|greenfield|brownfield|capex (of|plan))\b", re.I),
+     re.compile(r"\b(temporary (shutdown|suspension)|shut ?down|fire|accident)\b", re.I)),
+    ("approval", "Regulatory approval", re.compile(
+        r"\b(US ?FDA|USFDA|EIR|ANDA|NDA approval|EU[- ]?GMP|WHO[- ]?GMP|DCGI|CDSCO|EMA|MHRA|PMDA|ANVISA|Health Canada|"
+        r"marketing authori[sz]ation|tentative approval|final approval|BIS (licen[cs]e|certification)|"
+        r"(approval|licen[cs]e|nod) from (the )?(US ?FDA|FDA|EMA|MHRA|RBI|IRDAI|DGCA|PFRDA|NHB|TRAI|PNGRB|CERC|DCGI|CDSCO))\b", re.I),
+     re.compile(r"\b(warning letter|import alert|form 483|observations?|OAI|rejected|refus(al|ed)|complete response letter)\b", re.I)),
+]
+EVENT_SECTION = {"orders": ("order", "Order win"), "mna": ("mna", "Acquisition / M&A")}
+EVENT_NOT_ORDER = re.compile(r"action\(s\)|orders? passed|penalt|court|tribunal|demand|show cause|GST|tax|arbitra|insolvency", re.I)
+EVENT_NOT_MNA = re.compile(r"takeover regulations|SAST|regulation (29|31)|pledge|encumbrance|creeping|disclosure of shareholding", re.I)
+EVENT_NAMES = dict([(k, n) for k, n, *_ in EVENT_RULES] + list(EVENT_SECTION.values()))
+
+
+def event_tags(section: str, title: str, headline: str = "", summary: str = "", importance: int = 3) -> list[str]:
+    """The company events an item reports: order, mna (from its section), launch, market, capacity, approval."""
+    if importance is not None and int(importance or 0) <= 1:
+        return []
+    head = f"{title or ''} {headline or ''}"
+    out = []
+    if section == "orders" and not EVENT_NOT_ORDER.search(head):
+        out.append("order")
+    if section == "mna" and not EVENT_NOT_MNA.search(head):
+        out.append("mna")
+    if section in ("macro",):
+        return out
+    first = re.split(r"(?<=[.!?])\s", (summary or "").strip(), maxsplit=1)[0][:260]      # the summary's opening sentence only
+    text = f"{head} {first}"
+    for key, _, yes, no in EVENT_RULES:
+        m = yes.search(text)
+        if m and not no.search(text):
+            out.append(key)
+    return out

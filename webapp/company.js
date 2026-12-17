@@ -46,6 +46,7 @@ async function companyPage(mkt, sym) {
       <div class="small muted">${esc(sym)} · ${mkt === "IN" ? "NSE" : "US"}${ok(v("Results Basis")) ? " · " + esc(v("Results Basis")) + " results" : ""}${ok(v("Latest Quarter")) ? " · latest quarter " + esc(v("Latest Quarter")) : ""}${ok(v("Latest FY")) ? " · FY " + esc(v("Latest FY")) : ""}</div>
       <div class="tags">${tags.map(([c, t]) => `<a class="tag" data-ind="${esc(c)}" data-val="${esc(t)}" title="All companies in this ${c.toLowerCase()}">${esc(t)}</a>`).join('<span class="muted">›</span>')}
         ${ok(v("Market Cap Category")) ? `<a class="tag cap" data-cap="${esc(v("Market Cap Category"))}" title="${esc(SC_CAP_RULE[k])}${typeof v("Market Cap Rank") === "number" ? " · rank " + v("Market Cap Rank") : ""}">${esc(v("Market Cap Category"))} cap</a>` : ""}
+        ${ok(v(SEC_KEY[k])) ? `<a class="tag sec" href="#/sectors/${mkt}/${encodeURIComponent(v(SEC_KEY[k]))}" title="Market share, leaders and events in its ${k === "in" ? "sub-industry" : "industry"}">Sector view: ${esc(v(SEC_KEY[k]))} →</a>` : ""}
         ${String(v("Theme") || "").split(", ").filter(Boolean).map(th => `<a class="tag theme" data-theme="${esc(th)}">${esc(th)}</a>`).join("")}</div></div>
     <div class="co-badges">
       <div class="badge" id="co-live" hidden></div>

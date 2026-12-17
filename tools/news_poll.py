@@ -129,6 +129,9 @@ SCHEMA = [
     "CREATE INDEX IF NOT EXISTS news_symbol ON news (market, symbol, filed_at)",
     "CREATE INDEX IF NOT EXISTS news_filed ON news (filed_at)",
     "CREATE TABLE IF NOT EXISTS news_meta (k TEXT PRIMARY KEY, v TEXT)",       # one-off clean-ups already done
+    # company events for the sector pages (launch, market, capacity, approval, order, mna): news_summarize.event_tags
+    "CREATE TABLE IF NOT EXISTS news_tags (id TEXT NOT NULL, tag TEXT NOT NULL, market TEXT, symbol TEXT, filed_at TEXT, PRIMARY KEY (id, tag))",
+    "CREATE INDEX IF NOT EXISTS news_tags_mkt ON news_tags (market, filed_at)",
 ]
 # Indexes the page and the summary queue need. Building one writes a row per table row (~45k), so at most one is
 # built per UTC day (D1 free plan: 100k rows written a day), first the small summary-queue one.
@@ -488,6 +491,31 @@ def store(db, found):
     return new
 
 
+def store_tags(db, nid, section, market, symbol, filed_at, title, headline, summary, importance):
+    import news_summarize as NS
+    tags = NS.event_tags(section, title, headline, summary, importance) if symbol else []
+    for t in tags:
+        db.q("INSERT OR IGNORE INTO news_tags (id, tag, market, symbol, filed_at) VALUES (?, ?, ?, ?, ?)", [nid, t, market, symbol, filed_at])
+    return len(tags)
+
+
+def tag_backlog(db, days=KEEP_DAYS, step=7):
+    """Tag the items already summarised (once): a week at a time, newest first, using the filed_at index."""
+    import news_summarize as NS
+    now, rows = dt.datetime.now(dt.timezone.utc), []
+    for i in range(0, days, step):
+        hi, lo = now - dt.timedelta(days=i), now - dt.timedelta(days=i + step)
+        for r in db.q("SELECT id, section, market, symbol, filed_at, title, headline, substr(summary, 1, 300) AS summary, importance FROM news "
+                      "WHERE filed_at > ? AND filed_at <= ? AND symbol IS NOT NULL AND symbol != '' AND summary IS NOT NULL", [iso(lo), iso(hi)]):
+            rows += [[r["id"], t, r["market"], r["symbol"], r["filed_at"]]
+                     for t in NS.event_tags(r["section"], r["title"], r["headline"], r["summary"], r["importance"])]
+    for k in range(0, len(rows), 20):                 # 20 rows x 5 values: D1 allows 100 values per statement
+        part = rows[k:k + 20]
+        db.q("INSERT OR IGNORE INTO news_tags (id, tag, market, symbol, filed_at) VALUES " + ", ".join(["(?, ?, ?, ?, ?)"] * len(part)),
+             [v for x in part for v in x])
+    return len(rows)
+
+
 def summarise_pending(db, limit, deadline, fresh):
     """The crux of items without one, newest first (3 tries each): fresh = only items from the last FRESH_DAYS,
     else only older ones (the backlog, e.g. the concall history load)."""
@@ -496,7 +524,7 @@ def summarise_pending(db, limit, deadline, fresh):
     import news_summarize as NS
     now = dt.datetime.now(dt.timezone.utc)
     lo, hi = (now - dt.timedelta(days=FRESH_DAYS), now + dt.timedelta(days=1)) if fresh else (now - dt.timedelta(days=200), now - dt.timedelta(days=FRESH_DAYS))
-    rows = db.q("SELECT id, section, market, symbol, company, title, detail, url, source, sum_tries FROM news "
+    rows = db.q("SELECT id, section, market, symbol, company, title, detail, url, source, sum_tries, filed_at FROM news "
                 "WHERE summary IS NULL AND COALESCE(sum_tries, 0) < 3 AND filed_at > ? AND filed_at <= ? ORDER BY filed_at DESC LIMIT ?",
                 [iso(lo), iso(hi), limit])
     ua = SEC_UA
@@ -522,6 +550,7 @@ def summarise_pending(db, limit, deadline, fresh):
                  "THEN ? ELSE company END, summarized_at=?, sum_model=? WHERE id=?",
                  [d["headline"], d["summary"], d["importance"], d["section"], d["company"][:120],
                   iso(dt.datetime.now(dt.timezone.utc)), NS.MODEL, r["id"]])
+            store_tags(db, r["id"], d["section"], r["market"], r["symbol"], r["filed_at"], r["title"], d["headline"], d["summary"], d["importance"])
             done += 1
     return done
 
@@ -598,6 +627,7 @@ def one_off_cleanups(db):
     are recorded in news_meta and never repeated). Pruning old rows uses the filed_at index and runs every time."""
     import news_summarize as NS
     db.q("DELETE FROM news WHERE filed_at < ?", [iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=KEEP_DAYS))])
+    db.q("DELETE FROM news_tags WHERE filed_at < ?", [iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=KEEP_DAYS))])
     done = {r["k"] for r in db.q("SELECT k FROM news_meta")}
     if "rereads-xml-2026-12-15" not in done:     # other structured (XML) filings: readable fields instead of raw ones
         db.q("UPDATE news SET summary = NULL, sum_tries = 0 WHERE source = 'NSE' AND url LIKE '%.xml' AND section != 'orders' "
@@ -607,6 +637,9 @@ def one_off_cleanups(db):
         db.q("UPDATE news SET summary = NULL, sum_tries = 0 WHERE summary = '' AND filed_at > ?",
              [iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=45))])
         db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('rereads-empty-2026-12-15', ?)", [iso(dt.datetime.now(dt.timezone.utc))])
+    if "tags-v1" not in done:                     # company events for the sector pages: tag the last KEEP_DAYS once
+        log(f"event tags: {tag_backlog(db)} tagged")
+        db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('tags-v1', ?)", [iso(dt.datetime.now(dt.timezone.utc))])
     key = f"rereads-{NS.MODEL}"
     if key in done:
         return

@@ -7,7 +7,8 @@
 // ------------------------------------------------------------------ router
 const ROUTES = { "scans": scansPage, "etf-scan": etfScanPage, "etf": etfPage, "rotation-in": rotationInPage, "rotation-us": rotationUsPage,
   "screener-in": () => screenerPage("in"), "screener-us": () => screenerPage("us"), "co": (m, s) => companyPage(m, s),
-  "portfolios": modelsPage, "my": myPage, "invite": t => invitePage(t), "admin": adminPage, "news": newsPage };
+  "portfolios": modelsPage, "my": myPage, "invite": t => invitePage(t), "admin": adminPage, "news": newsPage,
+  "sectors": (m, g) => sectorsPage(m, g) };
 let META = {};
 async function route() {
   const [page, ...args] = (location.hash.replace(/^#\/?/, "") || "scans").split("/");
