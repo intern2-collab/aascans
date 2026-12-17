@@ -493,7 +493,7 @@ def store(db, found):
 
 def store_tags(db, nid, section, market, symbol, filed_at, title, headline, summary, importance):
     import news_summarize as NS
-    tags = NS.event_tags(section, title, headline, summary, importance) if symbol else []
+    tags = NS.event_tags(section, title, headline, summary, importance, market) if symbol else []
     for t in tags:
         db.q("INSERT OR IGNORE INTO news_tags (id, tag, market, symbol, filed_at) VALUES (?, ?, ?, ?, ?)", [nid, t, market, symbol, filed_at])
     return len(tags)
@@ -508,7 +508,7 @@ def tag_backlog(db, days=KEEP_DAYS, step=7):
         for r in db.q("SELECT id, section, market, symbol, filed_at, title, headline, substr(summary, 1, 300) AS summary, importance FROM news "
                       "WHERE filed_at > ? AND filed_at <= ? AND symbol IS NOT NULL AND symbol != '' AND summary IS NOT NULL", [iso(lo), iso(hi)]):
             rows += [[r["id"], t, r["market"], r["symbol"], r["filed_at"]]
-                     for t in NS.event_tags(r["section"], r["title"], r["headline"], r["summary"], r["importance"])]
+                     for t in NS.event_tags(r["section"], r["title"], r["headline"], r["summary"], r["importance"], r["market"])]
     for k in range(0, len(rows), 20):                 # 20 rows x 5 values: D1 allows 100 values per statement
         part = rows[k:k + 20]
         db.q("INSERT OR IGNORE INTO news_tags (id, tag, market, symbol, filed_at) VALUES " + ", ".join(["(?, ?, ?, ?, ?)"] * len(part)),
@@ -640,6 +640,10 @@ def one_off_cleanups(db):
     if "tags-v1" not in done:                     # company events for the sector pages: tag the last KEEP_DAYS once
         log(f"event tags: {tag_backlog(db)} tagged")
         db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('tags-v1', ?)", [iso(dt.datetime.now(dt.timezone.utc))])
+    if "tags-v2-us-orders" not in done:           # US order wins: loans, notes and mergers filed as material agreements removed
+        db.q("DELETE FROM news_tags WHERE market = 'US' AND tag = 'order'")
+        log(f"event tags v2: {tag_backlog(db)} checked")
+        db.q("INSERT OR REPLACE INTO news_meta (k, v) VALUES ('tags-v2-us-orders', ?)", [iso(dt.datetime.now(dt.timezone.utc))])
     key = f"rereads-{NS.MODEL}"
     if key in done:
         return

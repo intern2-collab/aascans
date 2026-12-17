@@ -636,22 +636,28 @@ EVENT_RULES = [
 EVENT_SECTION = {"orders": ("order", "Order win"), "mna": ("mna", "Acquisition / M&A")}
 EVENT_NOT_ORDER = re.compile(r"action\(s\)|orders? passed|penalt|court|tribunal|demand|show cause|GST|tax|arbitra|insolvency", re.I)
 EVENT_NOT_MNA = re.compile(r"takeover regulations|SAST|regulation (29|31)|pledge|encumbrance|creeping|disclosure of shareholding", re.I)
+# US: an 8-K "material agreement" is mostly a loan, notes or a merger; an order win only when it names one
+EVENT_US_ORDER = re.compile(r"\border|contract|award|letter of (intent|acceptance)|\bwins?\b|\bwon\b|work order|purchase order", re.I)
+EVENT_US_NOT_ORDER = re.compile(r"credit agreement|credit facility|loan|debt|notes? due|indenture|revolving|refinanc|term facility|underwrit|"
+                                r"tender offer|tendered|employment|severance|compensation|lease|merger|acquisition|acquire|registration rights|amendment", re.I)
 EVENT_NAMES = dict([(k, n) for k, n, *_ in EVENT_RULES] + list(EVENT_SECTION.values()))
 
 
-def event_tags(section: str, title: str, headline: str = "", summary: str = "", importance: int = 3) -> list[str]:
+def event_tags(section: str, title: str, headline: str = "", summary: str = "", importance: int = 3, market: str = "IN") -> list[str]:
     """The company events an item reports: order, mna (from its section), launch, market, capacity, approval."""
     if importance is not None and int(importance or 0) <= 1:
         return []
     head = f"{title or ''} {headline or ''}"
     out = []
+    first = re.split(r"(?<=[.!?])\s", (summary or "").strip(), maxsplit=1)[0][:260]      # the summary's opening sentence only
     if section == "orders" and not EVENT_NOT_ORDER.search(head):
-        out.append("order")
+        us = f"{headline or ''} {first}"
+        if market != "US" or (EVENT_US_ORDER.search(us) and not EVENT_US_NOT_ORDER.search(us)):
+            out.append("order")
     if section == "mna" and not EVENT_NOT_MNA.search(head):
         out.append("mna")
     if section in ("macro",):
         return out
-    first = re.split(r"(?<=[.!?])\s", (summary or "").strip(), maxsplit=1)[0][:260]      # the summary's opening sentence only
     text = f"{head} {first}"
     for key, _, yes, no in EVENT_RULES:
         m = yes.search(text)
