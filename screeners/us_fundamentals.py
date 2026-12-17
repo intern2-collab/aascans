@@ -43,7 +43,7 @@ def _load_env_file(path):
 
 _load_env_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.screener"))
 # SEC asks for a contact in the User-Agent: SEC_USER_AGENT in .env.screener / a GitHub secret
-SEC_UA = {"User-Agent": os.environ.get("SEC_USER_AGENT") or "AASCANS screener (intern2-collab@users.noreply.github.com)"}
+SEC_UA = {"User-Agent": (os.environ.get("SEC_USER_AGENT") or "").strip() or "AASCANS research site https://aascans.pages.dev"}
 
 NYEARS = 6
 _SESSION = requests.Session()
