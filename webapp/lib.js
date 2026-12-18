@@ -40,13 +40,13 @@ const isGuest = () => typeof PF !== "undefined" && PF.me === null && PF.locks;  
 // guests: at most PREVIEW.n different items of a kind (sector pages, model portfolios), counted in this browser for 30 days.
 // (Their data also feeds other pages, so these limits are on the page; charts, companies, ETFs, rotation and news are
 // limited by the server.)
-const PREVIEW = { n: 2, rows: 10 };
-function previewOk(kind, id) {
+const PREVIEW = { n: 2, rows: 15, sectors: 5 };
+function previewOk(kind, id, n = PREVIEW.n) {
   if (!isGuest()) return true;
   const key = "aas_prev_" + kind, now = Date.now();
   let seen = {}; try { seen = JSON.parse(localStorage.getItem(key) || "{}"); } catch (e) {}
   for (const [k, t] of Object.entries(seen)) if (now - t > 30 * 864e5) delete seen[k];
-  if (!(id in seen)) { if (Object.keys(seen).length >= PREVIEW.n) return false; seen[id] = now; }
+  if (!(id in seen)) { if (Object.keys(seen).length >= n) return false; seen[id] = now; }
   localStorage.setItem(key, JSON.stringify(seen));
   return true;
 }

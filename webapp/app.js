@@ -10,6 +10,11 @@ const ROUTES = { "scans": scansPage, "etf-scan": etfScanPage, "etf": etfPage, "r
   "portfolios": modelsPage, "my": myPage, "invite": t => invitePage(t), "admin": adminPage, "news": newsPage,
   "sectors": (m, g) => sectorsPage(m, g), "login": loginPage };
 let META = {};
+// tabs that are for members only (the server refuses their data to guests too)
+const MEMBER_PAGES = { "etf-scan": "The ETF scan is for members. Sign in to get full access (free).",
+  "etf": "The ETF scan is for members. Sign in to get full access (free).",
+  "portfolios": "Model portfolios are for members. Sign in to get full access (free).",
+  "my": "My portfolios needs an account. Sign in to get full access (free)." };
 async function route() {
   const [page, ...args] = (location.hash.replace(/^#\/?/, "") || "scans").split("/");
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.p === page || (page === "etf" && a.dataset.p === "etf-scan")));
@@ -18,7 +23,11 @@ async function route() {
   const A = args.map(a => decodeURIComponent(a || ""));
   if (!["login", "invite"].includes(page)) sessionStorage.setItem("aas_back", location.hash || "#/scans");
   track("view", page, page === "co" ? `${A[0]}:${A[1]}` : A.filter(Boolean).join("/"));
-  try { await (ROUTES[page] || scansPage)(...A); }
+  try {
+    if (page !== "login" && page !== "invite") await pfMe().catch(() => null);           // who is signed in, before any lock
+    if (isGuest() && MEMBER_PAGES[page]) { view.innerHTML = lockCard(MEMBER_PAGES[page]); window.scrollTo(0, 0); return; }
+    await (ROUTES[page] || scansPage)(...A);
+  }
   catch (e) { view.innerHTML = e.locked ? lockCard(e.message) : `<div class="note warn">This page could not load: ${esc(e.message || e)}</div>`; }
   window.scrollTo(0, 0);
 }
@@ -183,6 +192,12 @@ const _iv = v => (typeof v === "number" ? Math.round(v) : "—");
 function scInd(r) { return `RSI <b>${_iv(r.rd)}</b> d / <b>${_iv(r.rw)}</b> w · ADX <b>${_iv(r.ad)}</b> d / <b>${_iv(r.aw)}</b> w`; }
 async function openScan(r, tf) {
   const s = $("#sheet");
+  s.classList.toggle("small", !!isGuest());
+  if (isGuest()) {                                  // guests: the card's chart only; the full-size window is for members
+    s.innerHTML = `<button class="btn close" onclick="closeModal()">✕ close</button><h2>${esc(r.s)} <span class="co">${esc(r.n || "")}</span></h2>
+      ${lockCard("The full chart, live price and pattern details are for members. Sign in to unlock (free).", true)}`;
+    $("#modal").classList.add("on"); track("chart", tf, `${r.m}:${r.s}`); return;
+  }
   s.innerHTML = `<button class="btn close" onclick="closeModal()">✕ close</button><h2>${esc(r.s)} <span class="co">${esc(r.n || "")}</span></h2>
     <div class="px">${esc(r.cur || "₹")}${r.last} · ${tf} · confidence ${r.conf.toFixed(2)}${r.hi52 ? ` · 52w high ${esc(r.cur || "₹")}${r.hi52}` : ""} · ${scInd(r)}</div>
     <div class="px" id="live-px"></div>

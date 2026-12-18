@@ -1,16 +1,18 @@
 // Server-side locks: what a visitor who has not signed in (a guest) may load. Signed-in members get everything.
-//   pattern scans  the first 2 setups of each list, and their charts
+//   pattern scans  the first 7 setups of each list, and their charts (the full-size chart window is for members)
 //   companies      2 companies' fundamentals in 30 days (per internet address), and those companies' charts
-//   ETFs           2 ETF pages in 30 days
-//   rotation       the top 10 stocks (India and US)
-//   news           the latest 10 items (functions/api/news.js)
-// (screener rows, sector pages and model portfolios are limited on the page itself: their data feeds other pages)
+//   ETF scan       members only
+//   rotation       India and US: every stock's numbers WITHOUT its name, so the sector view is complete and exact;
+//                  the companies in a sector are for members
+//   news           the latest 5 items (functions/api/news.js)
+//   portfolios     model portfolios members only (My portfolios needs an account anyway)
+// (screener rows and sector pages are limited on the page itself: their data feeds other pages)
 // A guest is known only by a hash of their internet address. If the database is missing or fails, the data stays open,
 // so the site never goes dark; and until the Gmail secrets are set (nobody could sign up), everything stays open.
 import { currentUser, sha256, now } from "./auth.js";
 import { mailReady } from "./mail.js";
 
-export const GUEST = { setups: 2, companies: 2, etfs: 2, rows: 10, days: 30 };
+export const GUEST = { setups: 7, companies: 2, news: 5, days: 30 };
 export const FULL = "Sign in to get full access (free).";
 
 export const locked = msg => new Response(JSON.stringify({ detail: msg, locked: true }),

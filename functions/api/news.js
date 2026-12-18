@@ -8,7 +8,7 @@ import { guestNow, GUEST } from "../../fnlib/gate.js";
 export async function onRequestGet({ request, env, waitUntil, data }) {
   // guests (not signed in): the latest 10 items, no older pages; cached apart from members' answers
   const guest = guestNow(env, data && data.user);
-  if (guest) { const u = new URL(request.url); u.searchParams.delete("before"); u.searchParams.set("limit", String(GUEST.rows)); u.searchParams.set("_g", "1");
+  if (guest) { const u = new URL(request.url); u.searchParams.delete("before"); u.searchParams.set("limit", String(GUEST.news)); u.searchParams.set("_g", "1");
     request = new Request(u.toString(), request); }
   // the same answer for 30 s per URL from Cloudflare's edge cache: every open page asks once a minute, and the
   // database (free plan: 5M rows read a day) is read once per URL per 30 s instead of once per visitor

@@ -81,8 +81,9 @@ async function sectorsPage(mkt, group) {
   const T = await scLoad(k);
   const G = secGroups(k, T);
   if (group) {
-    if (!previewOk("sector", k + ":" + group)) { view.innerHTML = lockCard(`The free preview opens ${PREVIEW.n} sector pages. Sign in to get full access (free).`); return; }
-    return sectorPage(k, G.find(x => x.name === group), T);
+    const grp = G.find(x => x.name === group);
+    if (grp && !previewOk("sector", k + ":" + group, PREVIEW.sectors)) { view.innerHTML = lockCard(`The free preview opens ${PREVIEW.sectors} sector pages. Sign in to get full access (free).`); return; }
+    return sectorPage(k, grp, T);
   }
   const draw = () => {
     const q = SEC.q.toLowerCase();

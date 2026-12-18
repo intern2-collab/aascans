@@ -142,8 +142,8 @@ async function rgPage(key, heading) {
   const n = q => U.filter(r => r.q === q).length;
   const lists = Object.entries(T.lists || {});
   const pv = LOCKED_TOTAL[`data/sgc/rrg_${key}.json`];
-  view.innerHTML = `${tabs}${pv ? `<div class="note warn">Free preview: the ${T.rows.length} highest-scoring of ${pv.toLocaleString("en-IN")} stocks, so the counts below
-    cover only these. <a href="#/login"><b>Sign in to get full access</b></a> (free).</div>` : ""}
+  view.innerHTML = `${tabs}${pv ? `<div class="note warn">Free preview: the sector view below covers all ${pv.toLocaleString("en-IN")} stocks.
+    The companies in each sector are for members. <a href="#/login"><b>Sign in to get full access</b></a> (free).</div>` : ""}
   <div class="note">${esc(T.note)}${T.history_missing ? ` <b>Still loading: ${T.history_missing} ${key === "in" ? "sessions" : "tickers"} of price history - the next run adds them.</b>` : ""}</div>
   <div class="grid g4">
     ${card("Names placed", `<div class="big num">${U.length.toLocaleString("en-IN")}</div><div class="explain">of ${T.listed.toLocaleString("en-IN")} listed in all (${(T.no_history || 0).toLocaleString("en-IN")} without a year of prices) · prices to ${esc(T.prices_to)}</div>`)}
@@ -167,6 +167,7 @@ async function rgPage(key, heading) {
   $("#rg-all").onchange = e => { S.all = e.target.checked; rgDraw(key); };
   $("#rg-trails").onchange = e => { S.trails = e.target.checked; rgDraw(key); };
   const box = $("#rg-find"), sg = $("#rg-sugg");
+  if (rgGuest(key)) { box.disabled = true; box.placeholder = "Finding a company: members only"; }
   box.oninput = () => {
     const q = box.value.trim().toLowerCase();
     if (q.length < 1) { sg.style.display = "none"; return; }
@@ -190,8 +191,11 @@ function rgPin(key, sym) {
   rgDraw(key);
 }
 
+const rgGuest = key => !!LOCKED_TOTAL[`data/sgc/rrg_${key}.json`];      // a guest's copy: numbers without names
+const RG_LOCK = "The companies in each sector are for members. Sign in to get full access (free).";
 function rgDraw(key) {
   const T = rgTables[key], S = rgState[key];
+  if (rgGuest(key)) { S.group = null; S.pins = []; }
   const U = rgUniverse(T, S);
   const G = rgGroups(U, S);
   const inGroup = S.group ? U.filter(r => r.g === S.group) : U;
@@ -208,8 +212,12 @@ function rgDraw(key) {
     ? `The ${RG_TOP} largest names are labelled (${T.size_label.toLowerCase()}); the rest are faint dots - hover for the name, click to pin it. Pinned names keep their 6-week trail.`
     : `Bubble size = number of names. Trails = the sector median over the last 6 Fridays. Click a bubble to see its names.`;
   rgChart(key, G, inGroup, pins);
-  rgMoves(key, inGroup);
   rgGroupTable(key, G);
+  if (rgGuest(key)) {
+    $("#rg-sub").textContent = "Bubble size = number of names. Trails = the sector median over the last 6 Fridays.";
+    $("#rg-moves").innerHTML = ""; $("#rg-table").innerHTML = lockCard(RG_LOCK, true); return;
+  }
+  rgMoves(key, inGroup);
   rgTable(key, inGroup);
 }
 
@@ -272,6 +280,7 @@ function rgChart(key, G, rows, pins) {
       axisLabel: { formatter: v => v.toFixed(0), color: css("--muted") } }),
     series });
   if (c) c.on("click", p => {
+    if (rgGuest(key)) { $("#rg-table").scrollIntoView({ behavior: "smooth", block: "center" }); return; }
     if (p.data && p.data.g) { S.group = p.data.g.g; rgDraw(key); }
     else if (p.data && p.data.r) rgPin(key, p.data.r.s);
   });
@@ -300,7 +309,7 @@ function rgGroupTable(key, G) {
       <td>${pill(g.q)}</td><td class="r num">${num(g.x)}</td><td class="r num">${num(g.y)}</td>
       <td class="r num">${pc(g.LEAD, g.n)}</td><td class="r num">${pc(g.IMPR, g.n)}</td><td class="r num">${pc(g.WEAK, g.n)}</td><td class="r num">${pc(g.LAG, g.n)}</td></tr>`).join("")}
     </tbody></table></div>`, "Share of each group's names in every quadrant (all names, drawn or not). Click a row to open it in the chart.");
-  $("#rg-groups").querySelectorAll("[data-grp]").forEach(tr => tr.onclick = () => { S.group = tr.dataset.grp; rgDraw(key); window.scrollTo({ top: 0, behavior: "smooth" }); });
+  $("#rg-groups").querySelectorAll("[data-grp]").forEach(tr => tr.onclick = () => { if (rgGuest(key)) { $("#rg-table").scrollIntoView({ behavior: "smooth", block: "center" }); return; } S.group = tr.dataset.grp; rgDraw(key); window.scrollTo({ top: 0, behavior: "smooth" }); });
 }
 
 function rgTable(key, rows) {
