@@ -42,13 +42,13 @@ export const clearCookie = `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Stric
 export async function currentUser(req, env) {
   const tok = tokenOf(req);
   if (!tok) return null;
-  return await env.DB.prepare(`SELECT u.id, u.email, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+  return await env.DB.prepare(`SELECT u.id, u.email, u.name, u.role, s.via, s.created_at AS s_at FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ? AND s.expires_at > ? AND u.active = 1`).bind(await sha256(tok), now()).first();
 }
-export async function startSession(env, userId) {
+export async function startSession(env, userId, via = "password") {
   const tok = randomToken(), t = new Date();
-  await env.DB.prepare("INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
-    .bind(await sha256(tok), userId, t.toISOString(), new Date(t.getTime() + 30 * 864e5).toISOString()).run();
+  await env.DB.prepare("INSERT INTO sessions (token, user_id, created_at, expires_at, via) VALUES (?, ?, ?, ?, ?)")
+    .bind(await sha256(tok), userId, t.toISOString(), new Date(t.getTime() + 30 * 864e5).toISOString(), via).run();
   await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(t.toISOString()).run();
   return tok;
 }
@@ -72,3 +72,7 @@ export async function newInvite(env, userId) {
 export const audit = (env, actor, action, target, detail) =>
   env.DB.prepare("INSERT INTO audit (at, actor, action, target, detail) VALUES (?, ?, ?, ?, ?)").bind(now(), actor, action, target, detail || "").run();
 export const validEmail = e => typeof e === "string" && e.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+// what a member did (sign-in, sign-out, pages, companies, searches): shown to the admin only
+export const logEvent = (env, userId, kind, page = "", item = "") =>
+  env.DB.prepare("INSERT INTO activity (user_id, at, kind, page, item) VALUES (?, ?, ?, ?, ?)")
+    .bind(userId, now(), kind, String(page).slice(0, 40), String(item).slice(0, 200)).run().catch(() => {});

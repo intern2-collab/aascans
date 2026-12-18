@@ -1,6 +1,6 @@
 // POST /api/login {email, password}: 10 failed tries for one email, or 30 from one address (an office shares one), in
 // 15 minutes lock further tries until the window passes.
-import { json, fail, readBody, checkPassword, startSession, sessionCookie, now } from "../../fnlib/auth.js";
+import { json, fail, readBody, checkPassword, startSession, sessionCookie, now, logEvent } from "../../fnlib/auth.js";
 
 export async function onRequestPost({ request, env }) {
   const b = await readBody(request).catch(() => ({}));
@@ -15,9 +15,10 @@ export async function onRequestPost({ request, env }) {
   if (!u || !ok || !u.active) {
     await env.DB.batch(keys.map(k => env.DB.prepare("INSERT INTO attempts (k, at) VALUES (?, ?)").bind(k, now())));
     await env.DB.prepare("DELETE FROM attempts WHERE at < ?").bind(new Date(Date.now() - 864e5).toISOString()).run();
-    return fail(u && ok && !u.active ? "This login is switched off. Ask the admin." : "Wrong email or password", 401);
+    return fail(u && ok && !u.active ? "This account is blocked. Contact the site owner." : u && !u.pass ? "No password set yet: sign in with an email code" : "Wrong email or password", 401);
   }
   await env.DB.prepare("DELETE FROM attempts WHERE k = ?").bind(keys[0]).run();
-  const tok = await startSession(env, u.id);
+  const tok = await startSession(env, u.id, "password");
+  await logEvent(env, u.id, "login", "password");
   return json({ ok: true }, 200, { "Set-Cookie": sessionCookie(tok) });
 }

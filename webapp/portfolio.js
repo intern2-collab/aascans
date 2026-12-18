@@ -25,10 +25,12 @@ async function pfMe(force) {
 function pfHeader() {
   const el = document.getElementById("who"); if (!el) return;
   const u = PF.me;
-  el.innerHTML = u && !u.off ? `<a href="#/my">${esc(u.name || u.email)}</a>${u.role === "admin" ? ` · <a href="#/admin">Users</a>` : ""} · <a href="#" id="logout">Log out</a>`
-    : u && u.off ? "" : `<a href="#/my">Log in</a>`;
+  el.innerHTML = u && !u.off ? `<a href="#/my">${esc(u.name || u.email)}</a>${u.role === "admin" ? ` · <a href="#/admin">Admin</a>` : ""} · <a href="#" id="logout">Sign out</a>`
+    : u && u.off ? "" : `<a href="#/login"><b>Sign in</b></a>`;
+  document.body.classList.toggle("guest", !(u && !u.off));
   const lo = document.getElementById("logout");
-  if (lo) lo.onclick = async e => { e.preventDefault(); await pfApi("logout", { method: "POST", body: {} }).catch(() => {}); PF.me = null; pfHeader(); location.hash = "#/portfolios"; };
+  if (lo) lo.onclick = async e => { e.preventDefault(); trackFlush(); await pfApi("logout", { method: "POST", body: {} }).catch(() => {});
+    location.hash = "#/scans"; location.reload(); };
 }
 
 // ---- money and dates
@@ -211,17 +213,84 @@ async function modelsPage() {
 }
 
 // ================================================================== My portfolios (login)
-function loginBox(msg = "") {
-  return `<section class="box" style="max-width:420px"><h3>Log in</h3>
-    <div class="small muted" style="margin-bottom:8px">Each person has their own login and sees only their own portfolios. Logins are made by the admin.</div>
-    <form id="lf"><input id="le" type="email" placeholder="Email" autocomplete="username" required style="width:100%;margin-bottom:6px">
-    <input id="lp" type="password" placeholder="Password" autocomplete="current-password" required style="width:100%;margin-bottom:8px">
-    <button class="btn" type="submit">Log in</button> <span id="lmsg" class="small neg">${esc(msg)}</span></form></section>`;
+const GENDERS = ["Male", "Female", "Other", "Prefer not to say"];
+const OWNER_EMAIL = "agarwalanant1357@gmail.com";
+function loginBox(msg = "", mode = "in") {
+  return `<section class="box signin" style="max-width:460px"><div class="seg" id="lmode">
+      <button class="btn ${mode === "in" ? "on" : ""}" data-m="in">Sign in</button><button class="btn ${mode === "up" ? "on" : ""}" data-m="up">Create a free account</button></div>
+    <div id="lbody"></div><div id="lmsg" class="small neg" style="margin-top:8px">${esc(msg)}</div></section>`;
 }
+// sign in (password, or a code by email), create an account (code by email), then optionally set a password
 function wireLogin(after) {
-  $("#lf").onsubmit = async e => { e.preventDefault();
-    try { await pfApi("login", { method: "POST", body: { email: $("#le").value, password: $("#lp").value } }); await pfMe(true); after(); }
-    catch (err) { $("#lmsg").textContent = err.message; } };
+  const body = $("#lbody"), msg = t => ($("#lmsg").textContent = t || ""), ok = t => { $("#lmsg").innerHTML = `<span class="pos">${esc(t)}</span>`; };
+  const busy = (b, on, label) => { b.disabled = on; if (label) b.textContent = label; };
+  const done = async hasPw => { await pfMe(true); if (hasPw === false) return askPassword(); after(); };
+  const codeStep = (email, purpose) => {
+    body.innerHTML = `<div class="small muted">We emailed a 6-digit code to <b>${esc(email)}</b>. It is valid for 10 minutes (check spam too).</div>
+      <form id="cf"><input id="cc" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" required style="width:100%;margin:8px 0;font-size:18px;letter-spacing:4px">
+      <button class="btn" type="submit">Verify and sign in</button> <a href="#" id="cback" class="small">use another email</a></form>`;
+    $("#cc").focus();
+    $("#cback").onclick = e => { e.preventDefault(); draw(purpose === "signup" ? "up" : "in"); };
+    $("#cf").onsubmit = async e => { e.preventDefault(); const b = e.submitter || $("#cf button"); busy(b, true);
+      try { const r = await pfApi("otp", { method: "POST", body: { action: "verify", email, code: $("#cc").value } }); await done(r.has_password); }
+      catch (err) { msg(err.message); busy(b, false); } };
+  };
+  const sendCode = async (btn, payload) => {
+    msg(""); busy(btn, true, "Sending the code…");
+    try { await pfApi("otp", { method: "POST", body: { action: "send", ...payload } }); codeStep(payload.email, payload.purpose); }
+    catch (err) { msg(err.message); busy(btn, false, payload.purpose === "signup" ? "Email me a code" : "Email me a sign-in code"); }
+  };
+  const askPassword = () => {
+    body.innerHTML = `<h3>You are signed in</h3><div class="small muted">Set a password to sign in faster next time (at least 10 characters), or skip:
+      you can always sign in with a code sent to your email.</div>
+      <form id="pwf"><input id="pw1" type="password" autocomplete="new-password" placeholder="New password" style="width:100%;margin:8px 0 6px">
+      <input id="pw2" type="password" autocomplete="new-password" placeholder="Same password again" style="width:100%;margin-bottom:8px">
+      <button class="btn" type="submit">Save password</button> <button class="btn" type="button" id="pwskip">Skip</button></form>`;
+    $("#lmode").hidden = true;
+    $("#pwskip").onclick = () => after();
+    $("#pwf").onsubmit = async e => { e.preventDefault();
+      if ($("#pw1").value !== $("#pw2").value) return msg("The two passwords differ");
+      try { await pfApi("password", { method: "POST", body: { new: $("#pw1").value } }); after(); } catch (err) { msg(err.message); } };
+  };
+  const draw = mode => {
+    document.querySelectorAll("#lmode [data-m]").forEach(b => b.classList.toggle("on", b.dataset.m === mode)); msg("");
+    if (mode === "in") {
+      body.innerHTML = `<form id="lf"><input id="le" type="email" placeholder="Email" autocomplete="username" required style="width:100%;margin:8px 0 6px">
+        <input id="lp" type="password" placeholder="Password" autocomplete="current-password" style="width:100%;margin-bottom:8px">
+        <button class="btn" type="submit">Sign in</button></form>
+        <div class="small" style="margin-top:10px">No password, or forgot it? <a href="#" id="lotp">Email me a sign-in code</a></div>`;
+      $("#lf").onsubmit = async e => { e.preventDefault();
+        if (!$("#lp").value) return sendCode($("#lf button"), { purpose: "login", email: $("#le").value });
+        try { await pfApi("login", { method: "POST", body: { email: $("#le").value, password: $("#lp").value } }); await done(); }
+        catch (err) { msg(err.message); } };
+      $("#lotp").onclick = e => { e.preventDefault(); if (!$("#le").reportValidity()) return; sendCode($("#lf button"), { purpose: "login", email: $("#le").value }); };
+    } else {
+      body.innerHTML = `<form id="uf" class="upf">
+        <input id="un" placeholder="Full name" autocomplete="name" required maxlength="80">
+        <input id="ue" type="email" placeholder="Email" autocomplete="email" required>
+        <input id="uph" type="tel" placeholder="Mobile number" autocomplete="tel" required maxlength="16">
+        <div class="row2"><input id="ua" type="number" min="13" max="110" placeholder="Age" required>
+          <select id="ug" required><option value="">Gender…</option>${GENDERS.map(g => `<option>${g}</option>`).join("")}</select></div>
+        <label class="small consent"><input type="checkbox" id="uc" required> I agree that AASCANS keeps my name, email, mobile, age and gender
+          to run my account, and records which pages, companies and searches I use on this site, so the site owner can improve it.
+          Only the site owner sees these details; they are not sold or shared. To have them deleted, email ${OWNER_EMAIL}.</label>
+        <button class="btn" type="submit">Email me a code</button></form>`;
+      $("#uf").onsubmit = e => { e.preventDefault();
+        sendCode($("#uf button"), { purpose: "signup", email: $("#ue").value, name: $("#un").value, phone: $("#uph").value,
+          age: +$("#ua").value, gender: $("#ug").value, consent: $("#uc").checked }); };
+    }
+  };
+  document.querySelectorAll("#lmode [data-m]").forEach(b => b.onclick = () => draw(b.dataset.m));
+  draw(document.querySelector("#lmode .on").dataset.m);
+}
+// #/login: after signing in, back to the page the visitor was on (the page reloads so members' data is fetched)
+async function loginPage(mode) {
+  const me = await pfMe(true);
+  const back = () => { const to = sessionStorage.getItem("aas_back") || "#/scans"; location.hash = to; location.reload(); };
+  if (me && !me.off) { back(); return; }
+  view.innerHTML = `<h2>Sign in to AASCANS</h2><div class="sub" style="margin-bottom:10px">Free. Members open every chart, setup and company,
+    the rotation pages and downloads, and can build their own model portfolios.</div>` + loginBox("", mode === "up" ? "up" : "in");
+  wireLogin(back);
 }
 
 async function myPage() {
@@ -335,24 +404,40 @@ async function invitePage(token) {
 }
 
 // ================================================================== admin: logins
+const ADMIN = { days: 30 };
+const tabName = p => (document.querySelector(`#nav a[data-p="${p}"]`) || {}).textContent || { co: "Company page", login: "Sign-in page", etf: "ETF page", admin: "Admin", invite: "Invite link" }[p] || p || "Pattern scans";
+const when = t => (t ? esc(t.slice(0, 16).replace("T", " ")) : "—");
 async function adminPage() {
   const me = await pfMe(true);
   if (!me || me.off) { view.innerHTML = me && me.off ? `<div class="note warn">${esc(me.msg)}</div>` : loginBox(); if (!me) wireLogin(adminPage); return; }
   if (me.role !== "admin") { view.innerHTML = `<div class="note warn">Admins only.</div>`; return; }
-  const { users } = await pfApi("admin/users");
-  view.innerHTML = `<h2>Logins</h2>
-    <section class="box"><h3>Add a person</h3><form id="af" class="controls">
-      <input id="ae" type="email" placeholder="Email" required style="width:240px"><input id="an" placeholder="Name" maxlength="60" style="width:180px">
-      <select id="ar"><option value="user">User</option><option value="admin">Admin</option></select><button class="btn" type="submit">Create login</button></form>
-      <div id="alink"></div></section>
-    <section class="box"><div class="tablewrap"><table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Status</th><th>Last login</th><th class="r">Portfolios</th><th></th></tr></thead><tbody>
-      ${users.map(u => `<tr><td>${esc(u.email)}</td><td>${esc(u.name || "")}</td><td>${esc(u.role)}</td>
-        <td>${!u.active ? `<span class="neg">switched off</span>` : u.has_password ? "active" : `<span class="muted">link not used yet</span>`}</td>
-        <td>${u.last_login ? esc(u.last_login.slice(0, 16).replace("T", " ")) : "—"}</td><td class="r">${u.portfolios}</td>
-        <td>${u.id === me.id ? `<span class="muted small">you</span>` : `<button class="btn" data-a="reset" data-u="${u.id}">New password link</button>
-          <button class="btn" data-a="${u.active ? "disable" : "enable"}" data-u="${u.id}">${u.active ? "Switch off" : "Switch on"}</button>
-          <button class="btn" data-a="${u.role === "admin" ? "user" : "admin"}" data-u="${u.id}">${u.role === "admin" ? "Make user" : "Make admin"}</button>`}</td></tr>`).join("")}
-    </tbody></table></div></section>`;
+  const [{ users }, A] = await Promise.all([pfApi("admin/users"), pfApi(`admin/activity?days=${ADMIN.days}`)]);
+  const week = new Date(Date.now() - 7 * 864e5).toISOString();
+  const list = (rows, f) => rows.length ? `<table class="mini">${rows.map(r => `<tr><td>${f(r)}</td><td class="r">${r.n}</td><td class="r muted small">${r.u != null ? r.u + " people" : ""}</td></tr>`).join("")}</table>` : `<div class="muted small">Nothing yet.</div>`;
+  view.innerHTML = `<h2>Admin</h2>
+    <div class="sub">${users.length} accounts · ${users.filter(u => u.created_at > week).length} new in 7 days · ${users.filter(u => !u.active).length} blocked.
+      Every member's sign-ins, sign-outs, pages, companies, charts, downloads and searches are recorded below (guests are not tracked).</div>
+    <div class="controls" style="margin:8px 0">Period: ${[7, 30, 90, 365].map(d => `<button class="btn ${d === ADMIN.days ? "on" : ""}" data-days="${d}">${d} days</button>`).join("")}</div>
+    <div class="grid g3">
+      ${card("Most used tabs", list(A.tabs, r => esc(tabName(r.k))))}
+      ${card("Most viewed companies", list(A.companies, r => { const [m, sy] = String(r.k).split(":"); return `<a href="#/co/${esc(m)}/${encodeURIComponent(sy || "")}">${esc(sy || r.k)}</a> <span class="muted small">${esc(m)}</span>`; }))}
+      ${card("Most searched", list(A.searches, r => esc(r.k)))}
+    </div>
+    <section class="box"><h3>Members</h3><div class="tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Mobile</th><th class="r">Age</th><th>Gender</th>
+      <th>Joined</th><th class="r">Sign-ins</th><th>Last sign-in</th><th>Last sign-out</th><th>Last active</th><th>Status</th><th></th></tr></thead><tbody>
+      ${users.map(u => `<tr><td><a href="#" data-act="${u.id}">${esc(u.name || "—")}</a>${u.role === "admin" ? ` <span class="pill">admin</span>` : ""}</td><td>${esc(u.email)}</td>
+        <td>${esc(u.phone || "—")}</td><td class="r">${u.age ?? "—"}</td><td>${esc(u.gender || "—")}</td><td>${when(u.created_at)}</td>
+        <td class="r">${u.logins || 0}</td><td>${when(u.last_login)}</td><td>${when(u.last_logout)}</td><td>${when(u.last_seen)}</td>
+        <td>${!u.active ? `<span class="neg">blocked</span>` : `<span class="pos">active</span>`}</td>
+        <td class="nowrap"><button class="btn" data-act="${u.id}">Activity</button>${u.id === me.id ? ` <span class="muted small">you</span>` : `
+          <button class="btn" data-a="${u.active ? "disable" : "enable"}" data-u="${u.id}">${u.active ? "Block" : "Unblock"}</button>
+          <button class="btn" data-a="${u.role === "admin" ? "user" : "admin"}" data-u="${u.id}">${u.role === "admin" ? "Make member" : "Make admin"}</button>`}</td></tr>`).join("")}
+    </tbody></table></div></section>
+    <div id="adet"></div>
+    <section class="box"><h3>Add a person yourself</h3><div class="small muted">Not needed normally: anyone can create an account with an email code. This makes a login and gives you a one-time link to send them.</div>
+      <form id="af" class="controls"><input id="ae" type="email" placeholder="Email" required style="width:240px"><input id="an" placeholder="Name" maxlength="60" style="width:180px">
+      <select id="ar"><option value="user">Member</option><option value="admin">Admin</option></select><button class="btn" type="submit">Create login</button></form><div id="alink"></div></section>`;
+  document.querySelectorAll("[data-days]").forEach(b => b.onclick = () => { ADMIN.days = +b.dataset.days; adminPage(); });
   const showLink = (who, link) => { $("#alink").innerHTML = `<div class="note">Send this one-time link to <b>${esc(who)}</b> (valid 7 days; they set their own password):<br>
       <input readonly value="${esc(link)}" style="width:100%;margin-top:6px" onclick="this.select()"> <button class="btn" id="acopy">Copy</button></div>`;
     $("#acopy").onclick = () => navigator.clipboard.writeText(link); };
@@ -361,7 +446,17 @@ async function adminPage() {
       const em = $("#ae").value; await adminPage(); showLink(em, r.link); } catch (err) { alert(err.message); } };
   document.querySelectorAll("[data-a]").forEach(b => b.onclick = async () => {
     const u = users.find(x => x.id === +b.dataset.u), a = b.dataset.a;
-    if (a === "disable" && !confirm(`Switch off ${u.email}'s login? They are logged out at once.`)) return;
-    try { const r = await pfApi(`admin/users/${u.id}`, { method: "POST", body: { action: a } }); await adminPage(); if (r.link) showLink(u.email, r.link); }
-    catch (err) { alert(err.message); } });
+    if (a === "disable" && !confirm(`Block ${u.name || u.email}? They are signed out at once and cannot sign in until you unblock them.`)) return;
+    try { await pfApi(`admin/users/${u.id}`, { method: "POST", body: { action: a } }); await adminPage(); } catch (err) { alert(err.message); } });
+  document.querySelectorAll("[data-act]").forEach(b => b.onclick = async e => { e.preventDefault();
+    const u = users.find(x => x.id === +b.dataset.act), D = await pfApi(`admin/activity?user=${u.id}&days=${ADMIN.days}`);
+    const label = { login: "Signed in", signup: "Created the account", logout: "Signed out", view: "Opened", search: "Searched", chart: "Opened a chart", download: "Downloaded" };
+    const what = r => r.kind === "view" ? (r.page === "co" ? `company ${esc(r.item)}` : esc(tabName(r.page)) + (r.item ? ` · ${esc(r.item)}` : ""))
+      : r.kind === "login" || r.kind === "signup" ? `with ${r.page === "otp" ? "an email code" : "a password"}` : esc([r.page, r.item].filter(Boolean).join(" · "));
+    $("#adet").innerHTML = `<section class="box"><h3>${esc(u.name || u.email)}: last ${ADMIN.days} days</h3>
+      <div class="sub">${esc(u.email)} · ${esc(u.phone || "")} · ${D.kinds.map(k => `${esc(label[k.k] || k.k)} ${k.n}`).join(" · ") || "no activity yet"}</div>
+      <div class="grid g3">${card("Tabs", list(D.tabs, r => esc(tabName(r.k))))}${card("Companies", list(D.companies, r => esc(r.k)))}${card("Searches", list(D.searches, r => esc(r.k)))}</div>
+      <h4>Timeline (latest 400)</h4><div class="tablewrap" style="max-height:420px"><table><tbody>
+      ${D.timeline.map(r => `<tr><td class="nowrap">${when(r.at)}</td><td>${esc(label[r.kind] || r.kind)}</td><td>${what(r)}</td></tr>`).join("")}</tbody></table></div></section>`;
+    $("#adet").scrollIntoView({ behavior: "smooth" }); });
 }

@@ -8,15 +8,18 @@
 const ROUTES = { "scans": scansPage, "etf-scan": etfScanPage, "etf": etfPage, "rotation-in": rotationInPage, "rotation-us": rotationUsPage,
   "screener-in": () => screenerPage("in"), "screener-us": () => screenerPage("us"), "co": (m, s) => companyPage(m, s),
   "portfolios": modelsPage, "my": myPage, "invite": t => invitePage(t), "admin": adminPage, "news": newsPage,
-  "sectors": (m, g) => sectorsPage(m, g) };
+  "sectors": (m, g) => sectorsPage(m, g), "login": loginPage };
 let META = {};
 async function route() {
   const [page, ...args] = (location.hash.replace(/^#\/?/, "") || "scans").split("/");
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.p === page || (page === "etf" && a.dataset.p === "etf-scan")));
   disposeCharts(); closeModal(); closeDrawer(); scanObs.disconnect(); moreObs.disconnect();
   view.innerHTML = `<div class="loading">Loading…</div>`;
-  try { await (ROUTES[page] || scansPage)(...args.map(a => decodeURIComponent(a || ""))); }
-  catch (e) { view.innerHTML = `<div class="note warn">This page could not load: ${esc(e.message || e)}</div>`; }
+  const A = args.map(a => decodeURIComponent(a || ""));
+  if (!["login", "invite"].includes(page)) sessionStorage.setItem("aas_back", location.hash || "#/scans");
+  track("view", page, page === "co" ? `${A[0]}:${A[1]}` : A.filter(Boolean).join("/"));
+  try { await (ROUTES[page] || scansPage)(...A); }
+  catch (e) { view.innerHTML = e.locked ? lockCard(e.message) : `<div class="note warn">This page could not load: ${esc(e.message || e)}</div>`; }
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
@@ -76,7 +79,7 @@ function pump() {
     if (!job.card.isConnected) continue;
     chartActive++;
     chartFile(job.tf, job.row.f).then(ch => { job.card._ch = ch; drawCandles(job.card.querySelector("canvas"), job.row, ch); })
-      .catch(() => {}).finally(() => { chartActive--; pump(); });
+      .catch(e => { if (e.locked) job.card.querySelector("canvas").outerHTML = `<div class="cv lockmini">🔒 Sign in to open this chart</div>`; }).finally(() => { chartActive--; pump(); });
   }
 }
 const scanObs = new IntersectionObserver(es => es.forEach(e => {
@@ -131,7 +134,9 @@ async function loadFrame() {
   $("#pat").innerHTML = `<option value="">All patterns</option>` + pats.map(p => `<option ${p === SS.pat ? "selected" : ""}>${esc(p)}</option>`).join("");
   if (!pats.includes(SS.pat)) SS.pat = "";
   const brk = FRAME.reduce((s, r) => s + r.brk, 0);
-  $("#stats").innerHTML = `${SS.tf === "weekly" ? "Weekly" : "Daily"}: <b>${FRAME.length.toLocaleString()}</b> stocks with a pattern · <b class="hot">${brk.toLocaleString()}</b> breakouts · ${(META.universe || 0).toLocaleString()} scanned`;
+  const total = LOCKED_TOTAL[`data/scans/${SS.tf}.json`];
+  $("#stats").innerHTML = total ? `Showing the first <b>${FRAME.length}</b> of <b>${total.toLocaleString()}</b> ${SS.tf} setups. <a href="#/login"><b>Sign in (free)</b></a> to see them all.`
+    : `${SS.tf === "weekly" ? "Weekly" : "Daily"}: <b>${FRAME.length.toLocaleString()}</b> stocks with a pattern · <b class="hot">${brk.toLocaleString()}</b> breakouts · ${(META.universe || 0).toLocaleString()} scanned`;
   renderScans();
 }
 function scanList() {
@@ -186,8 +191,10 @@ async function openScan(r, tf) {
   $("#modal").classList.add("on");
   const ys = r.m === "IN" ? r.s + ".NS" : r.s.replace(/\./g, "-");
   liveEvery(async () => { const q = (await liveQuotes([ys]))[ys], el = $("#live-px"); if (el) el.innerHTML = liveLine(q, r.cur || "₹"); });
-  const ch = await chartFile(tf, r.f).catch(() => null);
-  if (!ch) return;
+  track("chart", tf, `${r.m}:${r.s}`);
+  let lockMsg = "";
+  const ch = await chartFile(tf, r.f).catch(e => { if (e.locked) lockMsg = e.message; return null; });
+  if (!ch) { if (lockMsg) s.querySelector("canvas").outerHTML = lockCard(lockMsg, true); return; }
   drawCandles(s.querySelector("canvas"), r, ch);
   const det = Object.fromEntries(ch.d || []);
   $("#plist").innerHTML = r.p.map(p => `<li><span class="pn">${p[1] ? "▲ " : ""}${esc(p[0])}</span> <span class="conf">(${p[2].toFixed(2)})</span><br><span class="muted small">${esc(det[p[0]] || "")}</span></li>`).join("");

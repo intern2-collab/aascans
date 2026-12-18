@@ -9,7 +9,7 @@ async function companyPage(mkt, sym) {
   const fid = `${mkt}_${sym.replace(/[^A-Za-z0-9]+/g, "-")}`;
   const [T, co, idx] = await Promise.all([
     scLoad(k).catch(() => null),
-    getJSON(`data/co/${fid}.json`).catch(() => null),
+    getJSON(`data/co/${fid}.json`).catch(e => { if (e.locked) throw e; return null; }),   // a guest past 5 companies: the sign-in card
     getJSON("data/index.json").catch(() => null),
     loadECharts().catch(() => null)]);
   const ix = T ? Object.fromEntries(T.cols.map((c, i) => [c, i])) : {};
@@ -180,7 +180,8 @@ function wireSearch() {
   const inp = $("#gsearch"), box = $("#gsug");
   let sel = 0, hits = [];
   const load = () => _idx || (_idx = getJSON("data/index.json").then(d => d.rows.map(r => ({ r, key: (r[0] + " " + r[1] + " " + r[3] + " " + r[4] + " " + r[5]).toUpperCase() }))));
-  const go = h => { if (!h) return; box.hidden = true; inp.value = ""; inp.blur(); location.hash = `#/co/${h[2]}/${encodeURIComponent(h[0])}`; };
+  const go = h => { if (!h) return; track("search", "", `${inp.value.trim()} → ${h[0]}`); inp._logged = true;
+    box.hidden = true; inp.value = ""; inp.blur(); location.hash = `#/co/${h[2]}/${encodeURIComponent(h[0])}`; };
   const render = () => {
     box.innerHTML = hits.length ? hits.map((h, i) => `<div class="sug${i === sel ? " on" : ""}" data-i="${i}"><b>${esc(h[0])}</b> <span class="muted">${esc(h[1])}</span>
       <span class="tiny muted" style="float:right">${h[2] === "IN" ? "🇮🇳" : "🇺🇸"} ${esc(h[5] || h[4] || h[3] || "")}</span></div>`).join("") : `<div class="sug muted">No company found</div>`;
@@ -202,6 +203,9 @@ function wireSearch() {
     else if (e.key === "Enter") go(hits[sel]);
     else if (e.key === "Escape") { box.hidden = true; inp.blur(); }
   });
-  inp.addEventListener("blur", () => setTimeout(() => (box.hidden = true), 150));
+  inp.addEventListener("blur", () => setTimeout(() => {
+    box.hidden = true;
+    const q = inp.value.trim(); if (q.length >= 2 && !inp._logged) track("search", "", q);   // typed but nothing opened
+    inp._logged = false; }, 150));
   document.addEventListener("keydown", e => { if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); inp.focus(); } });
 }

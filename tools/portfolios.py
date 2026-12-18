@@ -103,8 +103,15 @@ class DB:
 def ensure_schema(db: DB):
     sql = (ROOT / "fnlib" / "schema.sql").read_text(encoding="utf-8")
     for st in re.sub(r"--[^\n]*", "", sql).split(";"):
-        if st.strip():
-            db.q(st.strip())
+        st = st.strip()
+        if not st:
+            continue
+        try:
+            db.q(st)
+        except Exception as e:                       # a column added by an earlier run: ALTER ... ADD COLUMN is not repeatable
+            if st.upper().startswith("ALTER TABLE") and "duplicate column" in str(e).lower():
+                continue
+            raise
 
 
 

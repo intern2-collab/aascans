@@ -29,3 +29,15 @@ CREATE INDEX IF NOT EXISTS news_filed ON news (filed_at);
 CREATE TABLE IF NOT EXISTS news_meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS news_tags (id TEXT NOT NULL, tag TEXT NOT NULL, market TEXT, symbol TEXT, filed_at TEXT, PRIMARY KEY (id, tag));
 CREATE INDEX IF NOT EXISTS news_tags_mkt ON news_tags (market, filed_at);   -- more news indexes: tools/news_poll.py LATER_INDEXES
+-- added Dec 2026: anyone can sign up (email code), with the profile asked at sign-up; what each member uses; guest previews
+ALTER TABLE users ADD COLUMN phone TEXT;
+ALTER TABLE users ADD COLUMN age INTEGER;
+ALTER TABLE users ADD COLUMN gender TEXT;
+ALTER TABLE users ADD COLUMN consent_at TEXT;
+ALTER TABLE sessions ADD COLUMN via TEXT;
+CREATE TABLE IF NOT EXISTS otps (email TEXT PRIMARY KEY, code TEXT, purpose TEXT, profile TEXT, created_at TEXT, expires_at TEXT,
+  tries INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, at TEXT, kind TEXT, page TEXT, item TEXT);
+CREATE INDEX IF NOT EXISTS activity_user ON activity (user_id, at);
+CREATE INDEX IF NOT EXISTS activity_at ON activity (at);
+CREATE TABLE IF NOT EXISTS guest_use (gid TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, at TEXT, PRIMARY KEY (gid, kind, item));

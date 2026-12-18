@@ -17,12 +17,42 @@ function chartBox(id, cls = "") { return `<div class="chart ${cls}" id="${id}"><
 const debounce = (fn, ms = 120) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 // ---- data: every file is fetched once per visit and kept in memory
-const _cache = new Map();
+const _cache = new Map(), LOCKED_TOTAL = {};
 function getJSON(path) {
-  if (!_cache.has(path)) _cache.set(path, fetch(path).then(r => { if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`); return r.json(); })
+  if (!_cache.has(path)) _cache.set(path, fetch(path).then(async r => {
+      if (r.status === 401) {                      // a members-only file (the server's lock): the page shows a sign-in card
+        let j = {}; try { j = await r.json(); } catch (e) {}
+        throw Object.assign(new Error(j.detail || "Sign in to see this"), { locked: true });
+      }
+      if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+      const t = r.headers.get("X-Locked-Total"); if (t) LOCKED_TOTAL[path] = +t;
+      return r.json(); })
     .catch(e => { _cache.delete(path); throw e; }));
   return _cache.get(path);
 }
+// ---- locks for guests (the server decides; this only explains)
+function lockCard(msg, small) {
+  return `<section class="box lockbox${small ? " small" : ""}"><h3>🔒 Sign in to continue</h3><p>${esc(msg || "This part of the site is for members.")}</p>
+    <a class="btn" href="#/login">Sign in or create a free account</a></section>`;
+}
+const isMember = () => typeof PF !== "undefined" && PF.me && !PF.me.off;
+// ---- what a signed-in member uses (sent in small batches; the admin sees it). Guests are not tracked.
+const TRK = { q: [], t: null };
+function track(k, p, i) {
+  if (typeof PF !== "undefined" && PF.me !== undefined && !isMember()) return;    // a known guest; before sign-in is checked, keep it
+  if (TRK.q.length > 200) return;
+  TRK.q.push({ k, p: p || "", i: i || "" });
+  if (TRK.q.length >= 20) trackFlush(); else if (!TRK.t) TRK.t = setTimeout(trackFlush, 15000);
+}
+function trackFlush() {
+  clearTimeout(TRK.t); TRK.t = null;
+  if (!TRK.q.length) return;
+  const events = TRK.q.splice(0);
+  if (!isMember()) return;                          // a guest: nothing is sent
+  fetch("api/track", { method: "POST", keepalive: true, credentials: "same-origin", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ events }) }).catch(() => {});
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") trackFlush(); });
 // the SGC rotation code asks for /api/rrg/<key>; here that is a static file
 function api(path) {
   const m = path.match(/^\/api\/rrg\/(\w+)/);

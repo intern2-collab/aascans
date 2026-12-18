@@ -307,13 +307,18 @@ async function screenerPage(k) {
     return [[L, ...gm.map(x => x[1]), ...rk],
       ...G.map(x => [x.g, ...gm.map(([key]) => x[key] ?? ""), ...[0, 1, 2].flatMap(i => { const r = x.top[i];
         return r ? [r[0], val(r, "AASCANS Score"), val(r, "Tests Met"), val(r, "Tests Missed"), val(r, "Track Record") || "full"] : ["", "", "", "", ""]; })])]; };
+  const needSignIn = () => { if (isMember()) return false;
+    $("#modal").classList.add("on"); $("#sheet").innerHTML = `<button class="btn close" onclick="closeModal()">✕ close</button>` +
+      lockCard("Downloading the screener as CSV or Excel is for members."); return true; };
   $("#sc-csv").onclick = () => {
+    if (needSignIn()) return; track("download", "screener-" + k, "csv");
     const rows = S.view === "industries" ? groupTable(GROUPS.includes(S.indLevel) ? S.indLevel : "Sub-industry") : listRows();
     const q = v => v == null ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
     const blob = new Blob(["\ufeff" + rows.map(r => r.map(q).join(",")).join("\n")], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname("csv"); a.click();
   };
   $("#sc-xlsx").onclick = async () => {
+    if (needSignIn()) return; track("download", "screener-" + k, "excel");
     const btn = $("#sc-xlsx"); btn.textContent = "Preparing…";
     try {
       await loadXLSX();

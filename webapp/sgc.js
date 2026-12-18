@@ -96,7 +96,7 @@ const rgMed = a => { const s = a.filter(v => v != null).sort((p, q) => p - q); i
 
 async function rgLoad(key) {
   if (!rgTables[key]) {
-    try { rgTables[key] = await api(`/api/rrg/${key}`); } catch (e) { rgTables[key] = { error: String(e) }; }
+    try { rgTables[key] = await api(`/api/rrg/${key}`); } catch (e) { if (e.locked) return { error: e.message, locked: true }; rgTables[key] = { error: String(e) }; }
   }
   return rgTables[key];
 }
@@ -131,6 +131,7 @@ async function rgPage(key, heading) {
   const T = await rgLoad(key), S = rgState[key];
   const tabs = key === "in" ? "" : `<div style="margin-bottom:12px">${[["us", "US stocks"], ["etf", "US ETFs"]].map(([k, t]) =>
     `<button class="btn ${rgState.us.tab === k ? "primary" : ""}" data-rgtab="${k}">${t}</button>`).join(" ")}</div>`;
+  if (T && T.locked) { view.innerHTML = tabs + lockCard(T.error); return; }
   if (!T || T.error) {
     view.innerHTML = `${tabs}<div class="note warn">${esc((T && T.error) || "Not built yet")}. The table is built by the next run (the first fill of a year's prices for every name is spread over a few runs).</div>`;
     rgWireTabs();

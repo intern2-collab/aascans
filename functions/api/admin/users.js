@@ -4,8 +4,11 @@ import { json, fail, readBody, newInvite, audit, validEmail, now } from "../../.
 
 export async function onRequestGet({ env, data }) {
   if (!data.user || data.user.role !== "admin") return fail("Admins only", 403);
-  const r = await env.DB.prepare(`SELECT u.id, u.email, u.name, u.role, u.active, u.created_at, u.pass IS NOT NULL AS has_password,
+  const r = await env.DB.prepare(`SELECT u.id, u.email, u.name, u.role, u.active, u.created_at, u.pass IS NOT NULL AS has_password, u.phone, u.age, u.gender,
       (SELECT MAX(created_at) FROM sessions s WHERE s.user_id = u.id) AS last_login,
+      (SELECT MAX(at) FROM activity a WHERE a.user_id = u.id AND a.kind = 'logout') AS last_logout,
+      (SELECT MAX(at) FROM activity a WHERE a.user_id = u.id) AS last_seen,
+      (SELECT COUNT(*) FROM activity a WHERE a.user_id = u.id AND a.kind IN ('login', 'signup')) AS logins,
       (SELECT COUNT(*) FROM portfolios p WHERE p.user_id = u.id) AS portfolios FROM users u ORDER BY u.id`).all();
   return json({ users: r.results });
 }
