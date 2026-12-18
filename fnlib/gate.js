@@ -1,25 +1,30 @@
 // Server-side locks: what a visitor who has not signed in (a guest) may load. Signed-in members get everything.
-//   pattern scans  the first 10 setups of each list, and their charts
-//   companies      5 companies' fundamentals in 30 days (per internet address), and those companies' charts
-//   rotation       members only (India and US stock rotation)
+//   pattern scans  the first 2 setups of each list, and their charts
+//   companies      2 companies' fundamentals in 30 days (per internet address), and those companies' charts
+//   ETFs           2 ETF pages in 30 days
+//   rotation       the top 10 stocks (India and US)
+//   news           the latest 10 items (functions/api/news.js)
+// (screener rows, sector pages and model portfolios are limited on the page itself: their data feeds other pages)
 // A guest is known only by a hash of their internet address. If the database is missing or fails, the data stays open,
 // so the site never goes dark; and until the Gmail secrets are set (nobody could sign up), everything stays open.
 import { currentUser, sha256, now } from "./auth.js";
 import { mailReady } from "./mail.js";
 
-export const GUEST = { setups: 10, companies: 5, days: 30 };
+export const GUEST = { setups: 2, companies: 2, etfs: 2, rows: 10, days: 30 };
+export const FULL = "Sign in to get full access (free).";
 
 export const locked = msg => new Response(JSON.stringify({ detail: msg, locked: true }),
   { status: 401, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 
-// members' copies must not be kept by shared caches
+// members' copies: not kept by shared caches, and the browser asks again each time (a copy must not outlive the session)
 export function mine(res, extra = {}) {
   const h = new Headers(res.headers);
-  h.set("Cache-Control", "private, max-age=300"); h.set("Vary", "Cookie");
+  h.set("Cache-Control", "private, no-cache"); h.set("Vary", "Cookie");      // re-checked on every use: never reused after signing out
   for (const [k, v] of Object.entries(extra)) h.set(k, v);
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
 
+export const guestNow = (env, user) => !!env.DB && mailReady(env) && !user;     // for /api endpoints (user from the middleware)
 export async function who({ request, env }) {
   if (!env.DB || !mailReady(env)) return { open: true };      // no locks until sign-up codes can be emailed (Gmail secrets set)
   try {

@@ -203,7 +203,8 @@ async function screenerPage(k) {
     const i = ix[S.sort];
     if (i != null) list.sort((a, b) => { const x = a[i], y = b[i]; const nx = scNA(x), ny = scNA(y);
       if (nx || ny) return nx - ny; return (x < y ? -1 : x > y ? 1 : 0) * S.dir; });      // n/a cells always last
-    return list;
+    S.full = list.length;
+    return isGuest() ? list.slice(0, PREVIEW.rows) : list;                                   // guests: a preview
   };
   const scFilterText = () => { const f = [S.cap && S.cap + " cap", S.theme, S.ind && S.ind.value, S.preset && SC_PRESETS[k].find(p => p[0] === S.preset)[1], S.q && `"${S.q}"`].filter(Boolean);
     return f.length ? ` in <b>${esc(f.join(" · "))}</b>` : ""; };
@@ -218,12 +219,16 @@ async function screenerPage(k) {
       const vals = [...new Set(T.rows.filter(r => !above || val(r, above.level) === above.value).map(r => val(r, c)).filter(x => x && !String(x).startsWith("n/a")))].sort();
       sel.innerHTML = `<option value="">${c}: all</option>` + vals.map(x => `<option ${S.ind && S.ind.level === c && S.ind.value === x ? "selected" : ""}>${esc(x)}</option>`).join("");
     });
-    if (S.view === "industries") return drawIndustries();
+    if (S.view === "industries") {
+      if (isGuest()) { $("#sc-count").innerHTML = ""; $("#sc-head").innerHTML = ""; $("#sc-body").innerHTML = `<tr><td>${lockCard("The industry view is for members. Sign in to get full access (free).", true)}</td></tr>`; return; }
+      return drawIndustries();
+    }
     const cols = ["Symbol", ...SC_VIEWS[S.view].cols[k].filter(c => ix[c] != null)];
     const list = filtered();
     const money = c => SC_MONEY[k](c), tot = c => list.reduce((s, r) => s + (typeof val(r, c) === "number" ? val(r, c) : 0), 0);
     const debtC = k === "in" ? "Debt (Cr)" : "Debt";
-    $("#sc-count").innerHTML = `<b>${list.length.toLocaleString()}</b> of ${T.rows.length.toLocaleString()} companies${scFilterText()} · total market cap ${scMoney(k, tot(mcap))}${list.some(r => typeof val(r, debtC) === "number") ? ` · total debt ${scMoney(k, tot(debtC))}` : ""} · sorted by ${esc(S.sort)} ${S.dir < 0 ? "high to low" : "low to high"}`;
+    $("#sc-count").innerHTML = (isGuest() ? `Free preview: the first <b>${list.length}</b> of ${S.full.toLocaleString()} matching companies. <a href="#/login"><b>Sign in to get full access</b></a> · ` : "") +
+      `<b>${list.length.toLocaleString()}</b> of ${T.rows.length.toLocaleString()} companies${scFilterText()} · total market cap ${scMoney(k, tot(mcap))}${list.some(r => typeof val(r, debtC) === "number") ? ` · total debt ${scMoney(k, tot(debtC))}` : ""} · sorted by ${esc(S.sort)} ${S.dir < 0 ? "high to low" : "low to high"}`;
     const sumRow = list.length > 1 ? `<tr class="sumrow"><td class="symc"><b>Median of these ${list.length.toLocaleString()}</b><div class="tiny muted">money columns: total</div></td>${cols.slice(1).map(c => {
       if (money(c)) return list.some(r => typeof val(r, c) === "number") ? `<td class="r num">${scMoney(k, tot(c))}</td>` : `<td></td>`;
       const m = scMedian(list.map(r => val(r, c))); return m == null ? `<td></td>` : scCell(k, c, m); }).join("")}</tr>` : "";

@@ -18,7 +18,7 @@ async function pfApi(path, opt = {}) {
 }
 async function pfMe(force) {
   if (PF.me !== undefined && !force) return PF.me;
-  try { PF.me = (await pfApi("me")).user; } catch (e) { PF.me = e.status === 503 ? { off: true, msg: e.message } : null; }
+  try { const j = await pfApi("me"); PF.me = j.user; PF.locks = !!j.locks; } catch (e) { PF.me = e.status === 503 ? { off: true, msg: e.message } : null; }
   pfHeader();
   return PF.me;
 }
@@ -28,6 +28,7 @@ function pfHeader() {
   el.innerHTML = u && !u.off ? `<a href="#/my">${esc(u.name || u.email)}</a>${u.role === "admin" ? ` · <a href="#/admin">Admin</a>` : ""} · <a href="#" id="logout">Sign out</a>`
     : u && u.off ? "" : `<a href="#/login"><b>Sign in</b></a>`;
   document.body.classList.toggle("guest", !(u && !u.off));
+  const gb = document.getElementById("guestbar"); if (gb) gb.hidden = !isGuest();
   const lo = document.getElementById("logout");
   if (lo) lo.onclick = async e => { e.preventDefault(); trackFlush(); await pfApi("logout", { method: "POST", body: {} }).catch(() => {});
     location.hash = "#/scans"; location.reload(); };
@@ -184,7 +185,9 @@ async function modelsPage() {
     document.querySelectorAll("#pf-kind [data-kind]").forEach(b => b.onclick = () => { PF.kind = b.dataset.kind; PF.open = null; draw(); });
     $("#pf-cycle").onchange = e => { PF.cycle = e.target.value; PF.open = null; draw(); live(); };
     $("#pf-cap").onchange = e => { const v = Number(e.target.value); if (v >= 1000) { PF.cap[k] = v; draw(); } };
-    document.querySelectorAll("[data-m]").forEach(tr => tr.onclick = () => { PF.open = tr.dataset.m; showDetail(); });
+    document.querySelectorAll("[data-m]").forEach(tr => tr.onclick = () => {
+      if (!previewOk("model", tr.dataset.m)) { $("#pf-detail").innerHTML = lockCard(`The free preview opens ${PREVIEW.n} model portfolios. Sign in to get full access (free).`); return; }
+      PF.open = tr.dataset.m; showDetail(); });
     const showDetail = async (still) => {
       const x = perf.find(p => p.m.id === PF.open); if (!x) return;
       const m = x.m;

@@ -4,7 +4,12 @@ import { json, fail } from "../../fnlib/auth.js";
 
 const SECTIONS = ["orders", "concalls", "results", "actions", "mna", "updates", "global", "macro"];
 
-export async function onRequestGet({ request, env, waitUntil }) {
+import { guestNow, GUEST } from "../../fnlib/gate.js";
+export async function onRequestGet({ request, env, waitUntil, data }) {
+  // guests (not signed in): the latest 10 items, no older pages; cached apart from members' answers
+  const guest = guestNow(env, data && data.user);
+  if (guest) { const u = new URL(request.url); u.searchParams.delete("before"); u.searchParams.set("limit", String(GUEST.rows)); u.searchParams.set("_g", "1");
+    request = new Request(u.toString(), request); }
   // the same answer for 30 s per URL from Cloudflare's edge cache: every open page asks once a minute, and the
   // database (free plan: 5M rows read a day) is read once per URL per 30 s instead of once per visitor
   const cache = caches.default, hit = await cache.match(request);
@@ -30,7 +35,8 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const last = await env.DB.prepare("SELECT v AS t FROM news_meta WHERE k = 'polled'").all();   // 1 row
   const reads = (res.meta?.rows_read || 0) + (last.meta?.rows_read || 0);
   const out = new Response(JSON.stringify({ items: res.results, polled: last.results[0]?.t || null }),
-    { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=30", "X-Rows-Read": String(reads) } });
+    { headers: { "Content-Type": "application/json", "Cache-Control": guest ? "private, max-age=30" : "public, max-age=30", "X-Rows-Read": String(reads),
+      ...(guest ? { "X-Locked-Total": "1" } : {}) } });
   waitUntil(cache.put(request, out.clone()));
   return out;
 }

@@ -80,7 +80,10 @@ async function sectorsPage(mkt, group) {
   SEC.k = k;
   const T = await scLoad(k);
   const G = secGroups(k, T);
-  if (group) return sectorPage(k, G.find(x => x.name === group), T);
+  if (group) {
+    if (!previewOk("sector", k + ":" + group)) { view.innerHTML = lockCard(`The free preview opens ${PREVIEW.n} sector pages. Sign in to get full access (free).`); return; }
+    return sectorPage(k, G.find(x => x.name === group), T);
+  }
   const draw = () => {
     const q = SEC.q.toLowerCase();
     const rows = G.filter(x => !q || x.name.toLowerCase().includes(q) || x.parent.toLowerCase().includes(q) || x.sector.toLowerCase().includes(q));
@@ -238,7 +241,7 @@ async function secSignals(k, G) {
   if (fi && fi[0] / fi[1] <= 0.3) add(0, `${who} selling`, `${who} raised their holding in only ${fi[0]} of ${fi[1]} companies last quarter`, "headwind at 30% or fewer");
   // 9 price trend: relative rotation against the index
   const R = await api(`/api/rrg/${k}`).catch(() => null);
-  if (R && R.rows) {
+  if (R && R.rows && !LOCKED_TOTAL[`data/sgc/rrg_${k}.json`]) {          // a guest's preview has only the top 10: no signal from it
     const syms = new Set(C.map(c => c.s)), rs = R.rows.filter(r => syms.has(r.s));
     if (rs.length >= 3) {
       const up = rs.filter(r => r.q === "LEAD" || r.q === "IMPR").length, f = up / rs.length;

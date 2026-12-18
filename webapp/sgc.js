@@ -22,7 +22,8 @@ async function etfScanPage() {
     const q = ES.q.toUpperCase();
     const list = rows.filter(r => (ES.state === "ALL" || r.state === ES.state) && (!q || r.symbol.includes(q) || (r.index || "").toUpperCase().includes(q)))
       .sort((a, b) => (isNA(b.score) || b.score == null ? -99 : b.score) - (isNA(a.score) || a.score == null ? -99 : a.score));
-    $("#s-body").innerHTML = list.map(r => `<tr class="click" data-go="${esc(r.symbol)}"><td><b>${esc(r.symbol)}</b><div class="tiny muted">${esc(r.index || "")}</div></td>
+    const shown = isGuest() ? list.slice(0, PREVIEW.rows) : list;
+    $("#s-body").innerHTML = (isGuest() && list.length > shown.length ? `<tr><td colspan="20" class="small">Showing ${shown.length} of ${list.length} ETFs. <a href="#/login"><b>Sign in to get full access</b></a></td></tr>` : "") + shown.map(r => `<tr class="click" data-go="${esc(r.symbol)}"><td><b>${esc(r.symbol)}</b><div class="tiny muted">${esc(r.index || "")}</div></td>
       <td>${pill(r.quadrant)}</td><td class="r num ${sign(r.score)}">${num(r.score)}</td><td class="r num">${num(r.rsr)}</td><td class="r num">${num(r.rsm)}</td>
       <td class="r num ${sign(r.m1)}">${pctP(r.m1, 1)}</td><td class="r num ${sign(r.m6)}">${pctP(r.m6, 1)}</td><td class="r num ${sign(r.y1)}">${pctP(r.y1, 1)}</td>
       <td><span class="chip">${esc(label(isNA(r.stage) || r.stage == null ? "—" : r.stage))}</span></td><td>${pill(r.state)}</td>
@@ -140,7 +141,9 @@ async function rgPage(key, heading) {
   const U = rgUniverse(T, S);
   const n = q => U.filter(r => r.q === q).length;
   const lists = Object.entries(T.lists || {});
-  view.innerHTML = `${tabs}
+  const pv = LOCKED_TOTAL[`data/sgc/rrg_${key}.json`];
+  view.innerHTML = `${tabs}${pv ? `<div class="note warn">Free preview: the ${T.rows.length} highest-scoring of ${pv.toLocaleString("en-IN")} stocks, so the counts below
+    cover only these. <a href="#/login"><b>Sign in to get full access</b></a> (free).</div>` : ""}
   <div class="note">${esc(T.note)}${T.history_missing ? ` <b>Still loading: ${T.history_missing} ${key === "in" ? "sessions" : "tickers"} of price history - the next run adds them.</b>` : ""}</div>
   <div class="grid g4">
     ${card("Names placed", `<div class="big num">${U.length.toLocaleString("en-IN")}</div><div class="explain">of ${T.listed.toLocaleString("en-IN")} listed in all (${(T.no_history || 0).toLocaleString("en-IN")} without a year of prices) · prices to ${esc(T.prices_to)}</div>`)}
