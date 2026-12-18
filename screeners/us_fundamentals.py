@@ -55,7 +55,7 @@ _SESSION.headers.update(SEC_UA)
 REVENUE_TAGS = ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet",
                 "RevenueFromContractWithCustomerIncludingAssessedTax", "RevenuesNetOfInterestExpense",
                 "RegulatedAndUnregulatedOperatingRevenue", "SalesRevenueGoodsNet", "SalesRevenueServicesNet",
-                "ElectricUtilityRevenue", "RealEstateRevenueNet"]
+                "ElectricUtilityRevenue", "RealEstateRevenueNet", "RegulatedOperatingRevenue"]
 REVENUE_PARTIAL = ["OperatingLeasesIncomeStatementLeaseRevenue", "InterestAndDividendIncomeOperating"]
 OPINC_TAGS   = ["OperatingIncomeLoss"]
 TAX_TAGS     = ["IncomeTaxExpenseBenefit"]
@@ -75,8 +75,10 @@ DEBT_LT_ALL  = ["LongTermDebt", "DebtInstrumentCarryingAmount",                 
                 "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities"]
 DEBT_LT_NC   = ["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "SeniorNotes",
                 "ConvertibleNotesPayable", "NotesPayable", "LongTermNotesPayable", "SeniorLongTermNotes",
-                "UnsecuredDebt", "UnsecuredLongTermDebt", "OtherLongTermDebtNoncurrent", "LongTermLineOfCredit"]
-DEBT_CUR_LT  = ["LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent"]  # current portion of long-term
+                "UnsecuredDebt", "UnsecuredLongTermDebt", "OtherLongTermDebtNoncurrent", "LongTermLineOfCredit",
+                "ConvertibleDebtNoncurrent", "ConvertibleLongTermNotesPayable"]   # convertible notes (Palo Alto, ServiceNow)
+DEBT_CUR_LT  = ["LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent",  # current portion of long-term
+                "ConvertibleDebtCurrent", "ConvertibleNotesPayableCurrent"]
 DEBT_CURRENT = ["DebtCurrent"]                                                   # current portion + short-term
 DEBT_SHORT   = ["ShortTermBorrowings", "CommercialPaper"]
 LTDEBT_TAGS  = DEBT_LT_ALL + DEBT_LT_NC
@@ -272,6 +274,44 @@ def _debt_by_year(facts):
     return out
 
 
+def _years_from_quarters(facts, annual, tags):
+    """Full years missing from the 10-K facts, added as the sum of that year's four quarters. Some companies tag
+    total revenue for the 4th quarter only and the full year by segment alone. L3Harris 2025 instead files the full
+    year ($21.86B) under the 4th quarter's dates: a "quarter" that large is taken as the year. Fiscal years are taken from the profit tags' full-year periods; a year is added only when
+    exactly four quarters fall inside it and the total is within half to double of a neighbouring year."""
+    if not annual:
+        return annual
+    ends = set()
+    for t in NETINC_TAGS:
+        ends |= {e for (_, e) in _annual_periods(facts, t)}
+    q = {}
+    for t in tags:                                  # direct quarterly facts, 10-Q and 10-K, any of the total tags
+        for e, v in _quarterly_one_tag(facts, t).items():
+            if isinstance(v, (int, float)) and (e not in q or v > q[e]):
+                q[e] = v
+    out = dict(annual)
+    for e in sorted(ends):
+        d1 = dt.date.fromisoformat(e)
+        y = (d1 - dt.timedelta(days=7)).year
+        if y in out:
+            continue
+        inside = sorted((k, v) for k, v in q.items() if 0 <= (d1 - dt.date.fromisoformat(k)).days < 340)
+        near = [out[x] for x in (y - 1, y + 1) if isinstance(out.get(x), (int, float)) and out[x] > 0]
+        if len(inside) != 4 or not near or inside[-1][0] != e:
+            continue
+        vals = [v for _, v in inside]
+        first3 = sum(vals[:3]) / 3
+        if first3 > 0 and vals[3] > 2.5 * first3 and all(0.8 <= vals[3] / n <= 1.25 for n in near):
+            out[y] = vals[3]          # the full year filed with the last quarter's dates (L3Harris 2025)
+            continue
+        if min(vals) <= 0 or max(vals) > 3 * min(vals):
+            continue                  # not four comparable quarters: leave the year missing
+        tot = sum(vals)
+        if all(0.5 <= tot / n <= 2 for n in near):
+            out[y] = tot
+    return out
+
+
 def _series_newest_first(d, years, anchor=None):
     """Dict {year:val} -> list for the fiscal years anchor, anchor-1, ... (None where that year has no value).
     Anchored on the company's latest fiscal year, so a missing year shows as missing instead of an older year
@@ -449,6 +489,7 @@ def metrics_for(ticker):
     facts = {"us-gaap": g}
 
     rev = _annual_series(facts, REVENUE_TAGS, largest=True) or _annual_series(facts, REVENUE_PARTIAL)
+    rev = _years_from_quarters(facts, rev, REVENUE_TAGS)
     opinc = _annual_series(facts, OPINC_TAGS)
     pbt = _annual_series(facts, PBT_TAGS[:2]) or _annual_series(facts, PBT_TAGS[2:])
     intexp = _annual_series(facts, INTEXP_TAGS)
@@ -501,10 +542,16 @@ def metrics_for(ticker):
 
     # debt of a year: known when that year's 10-K tags it; a company that never tags debt has none. One that
     # tagged debt before but not in that year moved it to a tag we do not read: unknown, never counted as zero.
+    # Exception: when the last debt it reported was zero (Palantir, Vertex repaid theirs) and nothing since, it is zero.
     def debt(y):
         if y in debt_y:
             return debt_y[y]
-        return None if debt_y and y >= min(debt_y) else 0
+        if not debt_y or y < min(debt_y):
+            return 0
+        known = [k for k in debt_y if k < y and isinstance(debt_y[k], (int, float))]
+        if y > max(debt_y) and known and debt_y[max(known)] == 0 and max(known) == max(debt_y):
+            return 0
+        return None
 
     roce, roe, opm = {}, {}, {}
     for y in set(ebit) | set(equity) | set(rev) | set(netinc):

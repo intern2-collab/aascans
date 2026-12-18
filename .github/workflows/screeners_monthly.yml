@@ -1,11 +1,11 @@
-name: Screeners monthly refresh
+name: Screeners weekly refresh
 
-# On the 1st of every month (06:00 IST) re-reads every company's fundamentals and writes them to the Google Sheet:
+# Every Saturday (06:00 IST) re-reads every company's fundamentals and writes them to the Google Sheet:
 # India from Screener.in (NSE main board + SME), US from SEC filings + Yahoo prices (Russell 3000). Then it starts
 # "AASCANS scan & publish", which rebuilds the website from the sheet. Run it by hand any time (Run workflow).
 on:
   schedule:
-    - cron: "30 0 1 * *"
+    - cron: "30 0 * * 6"      # weekly, so a quarter's results reach the site within a week of being filed
   workflow_dispatch:
     inputs:
       which:

@@ -152,7 +152,7 @@ function sectorPage(k, G, T) {
       ${G.fin ? "" : G.hasDebt ? board("Reducing debt", top("ddp", 5, true, c => real(c) && c.ddp < 0 && c.d4 - c.d0 >= 0.01 * (c.s0 || 0)),
           c => `${pctP(c.ddp, 0)} <span class="muted small">${secMoney(k, c.d4)} → ${secMoney(k, c.d0)}</span>`,
           `Borrowings now vs 4 years earlier (cut by at least 1% of sales). Group: ${secMoney(k, G.debt4)} → ${secMoney(k, G.debt0)}; debt-free now: ${C.filter(c => c.d0 === 0).length} of ${C.filter(c => c.d0 != null).length}`)
-        : board("Reducing debt", [], () => "", "Debt history arrives with the next monthly screener refresh")}
+        : board("Reducing debt", [], () => "", "Debt history arrives with the next weekly screener refresh (Saturdays)")}
       ${board("Improving returns (ROCE)", top("dr", 5, false, c => real(c) && c.dr > 0), c => `${secPP(c.dr)} pts <span class="muted small">→ ${c.r0}%</span>`, "ROCE now vs 4 years earlier")}
     </div>
     <section class="box" style="margin-top:14px"><h3 id="sec-ev-h">Company events</h3>
