@@ -139,13 +139,15 @@ def augment(k: str, cols: list, rows: list, themes: dict) -> list[dict]:
         if "Theme" not in cols:
             r["Theme"] = th.get(r["Symbol"], "")
         if "PEG" not in cols:
-            pe, g = r.get("P/E"), r.get("Profit CAGR 3Y %")
+            # 3-year profit CAGR; the 5-year one when there is no 3-year figure (a loss 3 years ago) - as webapp/screener.js
+            pe, g3, g5 = r.get("P/E"), r.get("Profit CAGR 3Y %"), r.get("Profit CAGR 5Y %")
+            g = g3 if _num(g3) is not None else g5
             if _num(pe) is None or pe <= 0:
                 r["PEG"] = "n/a: no P/E"
             elif _num(g) is None:
-                r["PEG"] = "n/a: no 3-year profit growth figure"
+                r["PEG"] = "n/a: no 3- or 5-year profit growth figure"
             elif g <= 0:
-                r["PEG"] = "n/a: profit fell over 3 years"
+                r["PEG"] = "n/a: profit fell over 3 years" if _num(g3) is not None else "n/a: profit fell over 5 years"
             else:
                 r["PEG"] = math.floor(pe / g * 100 + 0.5) / 100
     T = [t for t in tests(k) if not t[2] or any(_num(r.get(t[2])) is not None for r in R)]

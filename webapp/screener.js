@@ -75,9 +75,12 @@ function scAugment(k, T, themes) {
   put("Market Cap Rank", r => rank.get(r) || "n/a: no market cap");
   const th = {}; Object.entries((themes || {})[k] || {}).forEach(([name, syms]) => syms.forEach(s => (th[s] = th[s] ? th[s] + ", " + name : name)));
   put("Theme", r => th[r[0]] || "");
-  put("PEG", r => { const pe = r[I["P/E"]], g = r[I["Profit CAGR 3Y %"]];
+  // PEG = P/E / 3-year profit CAGR; when there is no 3-year figure (a loss 3 years ago, as Micron's 2023), the 5-year one
+  put("PEG", r => { const pe = r[I["P/E"]], g3 = r[I["Profit CAGR 3Y %"]], g5 = r[I["Profit CAGR 5Y %"]];
     if (typeof pe !== "number" || pe <= 0) return "n/a: no P/E (loss-making or not reported)";
-    if (typeof g !== "number") return "n/a: no 3-year profit growth figure";
+    const g = typeof g3 === "number" ? g3 : g5;
+    if (typeof g !== "number") return "n/a: no 3- or 5-year profit growth figure";
+    if (typeof g3 !== "number" && g <= 0) return "n/a: profit fell over 5 years (PEG needs growth)";
     if (g <= 0) return "n/a: profit fell over 3 years (PEG needs growth)";
     return Math.round(pe / g * 100) / 100; });
   // AASCANS score: 80 points for the 13 quality tests below (share of those that apply to the company), 20 for the
@@ -167,7 +170,7 @@ async function screenerPage(k) {
   const themeNames = [...new Set(T.rows.flatMap(r => String(val0(r, "Theme") || "").split(", ").filter(Boolean)))].sort();
   view.innerHTML = `
   <div class="note">${k === "in" ? "India" : "US"} fundamentals screener: <b>${T.rows.length.toLocaleString()}</b> companies, read from the sheet's '${esc(T.tab)}' tab at ${esc(T.read)}.
-    ${k === "in" ? "Money in ₹ crore." : "Money in US$."} "Improving" = rose in most of the last six years and ended higher (one dip allowed). <b>n/a</b> = the figure cannot exist for that company (hover for why: loss-making, too few years of results, bank, negative net worth…). <b>PEG</b> = P/E ÷ 3-year profit CAGR. <b>Market cap category</b>: ${SC_CAP_RULE[k]}. Click a company for its full page.</div>
+    ${k === "in" ? "Money in ₹ crore." : "Money in US$."} "Improving" = rose in most of the last six years and ended higher (one dip allowed). <b>n/a</b> = the figure cannot exist for that company (hover for why: loss-making, too few years of results, bank, negative net worth…). <b>PEG</b> = P/E ÷ 3-year profit CAGR (5-year when there is no 3-year figure, e.g. a loss 3 years ago). <b>Market cap category</b>: ${SC_CAP_RULE[k]}. Click a company for its full page.</div>
   <div class="fbar" id="sc-presets">${SC_PRESETS[k].map(([c, t]) => `<button class="btn small" data-preset="${esc(c)}">${t} <span class="muted" data-n="${esc(c)}"></span></button>`).join("")}</div>
   <div class="fbar">
     <input id="sc-q" placeholder="Search name, symbol or industry…" value="${esc(S.q)}" autocomplete="off" style="width:240px">
@@ -333,7 +336,7 @@ async function screenerPage(k) {
         const nums = list.map(r => val(r, c)).filter(x => typeof x === "number");
         return [c, SC_MONEY[k](c) ? "" : scMedian(nums) ?? "", SC_MONEY[k](c) ? nums.reduce((s, x) => s + x, 0) : "", nums.length]; }),
         [], ["Companies", list.length], ["Filter", scFilterText().replace(/<[^>]+>/g, "").replace(/^ in /, "") || "all"], ["Market cap category", SC_CAP_RULE[k]],
-        ["PEG", "P/E ÷ 3-year profit CAGR"], ["Money", k === "in" ? "₹ crore" : "US$"], ["Data", `sheet '${T.tab}' read ${T.read}`]];
+        ["PEG", "P/E ÷ 3-year profit CAGR (5-year when there is no 3-year figure)"], ["Money", k === "in" ? "₹ crore" : "US$"], ["Data", `sheet '${T.tab}' read ${T.read}`]];
       XLSX.utils.book_append_sheet(wb, company, "Companies");
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), "Summary");
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["How the AASCANS score ranks companies"],
