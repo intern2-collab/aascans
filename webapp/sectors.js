@@ -33,7 +33,8 @@ function secGroups(k, T) {
       s0: secNum(v(r, "Sales FY0")), s4: secNum(v(r, "Sales FY-4")), s5: secNum(v(r, "Sales FY-5")),
       o0: secNum(v(r, "OPM FY0")), o4: secNum(v(r, "OPM FY-4")), r0: secNum(v(r, "ROCE FY0")), r4: secNum(v(r, "ROCE FY-4")),
       c5: secNum(v(r, "Sales CAGR 5Y %")), c3: secNum(v(r, "Sales CAGR 3Y %")), p5: secNum(v(r, "Profit CAGR 5Y %")),
-      de: secNum(v(r, "D/E")), fy: v(r, "Latest FY"), d0: secNum(v(r, "Debt FY0")), d4: secNum(v(r, "Debt FY-4")), a0: secNum(v(r, "ROA FY0")), a4: secNum(v(r, "ROA FY-4")),
+      de: secNum(v(r, "D/E")), fy: v(r, "Latest FY"), d0: secNum(v(r, "Debt FY0")), d4: secNum(v(r, "Debt FY-4")),
+      gy: secNum(v(r, "Rev Growth YoY %")), py: secNum(v(r, "Profit Growth YoY %")), fq: secNum(v(r, k === "in" ? "FII Chg QoQ" : "Inst Chg QoQ")), a0: secNum(v(r, "ROA FY0")), a4: secNum(v(r, "ROA FY-4")),
       fin: !!v(r, "Financial Co") && v(r, "Financial Co") !== "NO" });
   }
   for (const G of g.values()) {
@@ -64,6 +65,8 @@ function secGroups(k, T) {
     G.struct = sh.length < 3 ? "Too few companies" : t1 >= 0.5 ? "Dominant leader" : t2 >= 0.7 && (sh[1] || 0) >= 0.15 ? "Duopoly"
       : t4 >= 0.6 ? "Oligopoly" : G.hhi < 1000 ? "Fragmented" : "Moderately concentrated";
     G.t2 = t2; G.t4 = t4;
+    const s5 = C.map(c => c.sh5).filter(x => x != null).sort((a, b) => b - a);
+    G.t4old = s5.length >= 4 ? s5.slice(0, 4).reduce((a, x) => a + x, 0) : null;
     G.hasDebt = C.some(c => c.d0 != null);
     const dd = C.filter(c => !c.fin && c.d0 != null && c.d4 != null);
     G.debt0 = dd.reduce((a, c) => a + c.d0, 0); G.debt4 = dd.reduce((a, c) => a + c.d4, 0);
@@ -162,7 +165,7 @@ function sectorPage(k, G, T) {
         <td class="r">${c.r0 == null ? "—" : c.r0 + "%"}</td><td class="r">${secPP(c.dr)}</td><td class="r">${c.de == null ? "—" : c.de}</td><td class="r">${c.ddp == null ? (c.d0 === 0 ? "debt-free" : "—") : pctP(c.ddp, 0)}</td></tr>`).join("")}
       </tbody></table></div></section>`;
   document.querySelectorAll("[data-co]").forEach(tr => tr.onclick = () => (location.hash = `#/co/${M}/${encodeURIComponent(tr.dataset.co)}`));
-  secNote(k, G);
+  secSignals(k, G);
   if (k === "in" && G.parent === "Banks") secBankKpis(C);
   // events: one request per market (cached 10 min at the edge), filtered to this group's companies here
   const syms = new Set(C.map(c => c.s));
@@ -185,29 +188,94 @@ function sectorPage(k, G, T) {
 }
 
 
-// ---- the specialist's view: Porter's five forces, structure, government support, what to track (written notes)
-const SEC_FORCES = [["rivalry", "Rivalry among existing companies"], ["new_entrants", "Threat of new entrants"], ["substitutes", "Threat of substitutes"],
-  ["buyer_power", "Bargaining power of buyers"], ["supplier_power", "Bargaining power of suppliers"]];
-async function secNote(k, G) {
-  const N = await getJSON("sector_notes.json").catch(() => null), box = $("#sec-note");
-  if (!N || !box) return;
-  const n = N[k][G.name] || N[k][G.parent] || (k === "us" ? N.us[G.sector] : null);
-  if (!n) return;
-  const of = N[k][G.name] ? G.name : N[k][G.parent] ? G.parent : G.sector;
-  const lvl = r => `<span class="pill ${r === "High" ? "neg" : r === "Low" ? "pos" : ""}">${esc(r)}</span>`;
-  const ul = xs => `<ul class="nl">${(xs || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>`;
-  box.innerHTML = `<section class="box" style="margin-top:14px"><h3>${esc(n.analyst)}'s view: ${esc(of)}</h3>
-    <div class="sub">Written ${esc(N.meta.written)} from general industry knowledge to mid-2026 and reviewed every six months. Policy details
-      change: check the source before relying on one. Not investment advice.</div>
-    <p>${esc(n.summary)}</p>
-    <div class="grid g2">
-      <div><h4>Porter's five forces</h4><table class="lb"><tbody>${SEC_FORCES.map(([key, t]) => n.forces && n.forces[key]
-        ? `<tr><td>${t}</td><td>${lvl(n.forces[key][0])}</td><td class="small muted">${esc(n.forces[key][1])}</td></tr>` : "").join("")}</tbody></table>
-        <h4>Market structure</h4><p class="small">${esc(n.structure)}</p></div>
-      <div><h4>Government support, incentives and rules</h4>${ul(n.govt)}
-        <h4>What a specialist tracks for every company</h4>${ul(n.kpis)}
-        <h4>Watch</h4>${ul(n.watch)}</div>
-    </div></section>`;
+// ---- tailwinds and headwinds: worked out from this site's own data by fixed rules (no written opinion). Each signal
+// shows its number and its rule; one that crosses neither threshold is not shown.
+const secMedian = xs => { const a = xs.filter(x => x != null && isFinite(x)).sort((p, q) => p - q); if (a.length < 3) return null;
+  const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+const secShare = (C, has, yes) => { const a = C.filter(has); return a.length >= 3 ? [a.filter(yes).length, a.length] : null; };
+async function secSignals(k, G) {
+  const box = $("#sec-note"); if (!box) return;
+  const C = G.co, M = k.toUpperCase(), tail = [], head = [];
+  const add = (good, title, val, rule) => (good ? tail : head).push({ title, val, rule });
+  const pct = (x, d = 1) => `${x > 0 ? "+" : ""}${x.toFixed(d)}%`, pts = (x, d = 1) => `${x > 0 ? "+" : ""}${x.toFixed(d)} pts`;
+  // 1 demand now: latest quarter sales growth against a year ago
+  const gy = secMedian(C.map(c => c.gy));
+  if (gy != null && gy >= 12) add(1, "Strong demand now", `median sales growth ${pct(gy)} YoY, latest quarter`, "tailwind when the median company grows sales 12%+ YoY");
+  if (gy != null && gy <= 0) add(0, "Sales shrinking", `median sales growth ${pct(gy)} YoY, latest quarter`, "headwind when the median company's sales fall YoY");
+  // 2 profits now
+  const py = secMedian(C.map(c => c.py));
+  if (py != null && py >= 15) add(1, "Profits rising", `median profit growth ${pct(py)} YoY, latest quarter`, "tailwind at 15%+ for the median company");
+  if (py != null && py <= -10) add(0, "Profits falling", `median profit growth ${pct(py)} YoY, latest quarter`, "headwind at -10% or worse for the median company");
+  // 3 growth speeding up or slowing (same companies, 3-year vs 5-year sales CAGR)
+  const ac = secMedian(C.filter(c => c.c3 != null && c.c5 != null).map(c => c.c3 - c.c5));
+  if (ac != null && ac >= 3) add(1, "Growth speeding up", `3-year sales growth ${pts(ac)} above the 5-year rate (median)`, "tailwind at +3 pts or more");
+  if (ac != null && ac <= -3) add(0, "Growth slowing", `3-year sales growth ${pts(ac)} below the 5-year rate (median)`, "headwind at -3 pts or less");
+  // 4 margins (or ROA for lenders)
+  if (!G.fin && G.dopm != null && G.dopm >= 1.5) add(1, "Margins expanding", `sales-weighted OPM ${pts(G.dopm)} over 4 years, to ${G.opm.toFixed(1)}%`, "tailwind at +1.5 pts or more");
+  if (!G.fin && G.dopm != null && G.dopm <= -1.5) add(0, "Margins shrinking", `sales-weighted OPM ${pts(G.dopm)} over 4 years, to ${G.opm.toFixed(1)}%`, "headwind at -1.5 pts or less");
+  const ra = secShare(C, c => c.da != null, c => c.da > 0);
+  if (G.fin && ra && ra[0] / ra[1] >= 0.6) add(1, "Returns on assets improving", `${ra[0]} of ${ra[1]} companies have a higher ROA than 4 years ago`, "tailwind when 60%+ improved");
+  if (G.fin && ra && ra[0] / ra[1] <= 0.35) add(0, "Returns on assets falling", `only ${ra[0]} of ${ra[1]} companies have a higher ROA than 4 years ago`, "headwind when 35% or fewer improved");
+  // 5 breadth of returns on capital
+  const rr = !G.fin && secShare(C, c => c.dr != null, c => c.dr > 0);
+  if (rr && rr[0] / rr[1] >= 0.6) add(1, "Returns on capital improving broadly", `${rr[0]} of ${rr[1]} companies have a higher ROCE than 4 years ago`, "tailwind when 60%+ improved");
+  if (rr && rr[0] / rr[1] <= 0.35) add(0, "Returns on capital falling broadly", `only ${rr[0]} of ${rr[1]} companies have a higher ROCE than 4 years ago`, "headwind when 35% or fewer improved");
+  // 6 balance sheets
+  if (!G.fin && G.debt4 > 0) {
+    const dc = (G.debt0 / G.debt4 - 1) * 100;
+    if (dc <= -15) add(1, "Balance sheets deleveraging", `the group's borrowings ${pct(dc, 0)} over 4 years (${secMoney(k, G.debt4)} → ${secMoney(k, G.debt0)})`, "tailwind at -15% or more");
+    if (dc >= 50 && G.cagr != null && dc / 100 > Math.pow(1 + G.cagr, 4) - 1) add(0, "Borrowing rising faster than sales", `borrowings ${pct(dc, 0)} over 4 years against sales growth of ${pct((Math.pow(1 + G.cagr, 4) - 1) * 100, 0)}`, "headwind when debt rises 50%+ and faster than sales");
+  }
+  // 7 consolidation: the four largest companies' share, now vs 5 years ago
+  if (G.t4old != null && G.n >= 6) {
+    const dt = (G.t4 - G.t4old) * 100;
+    if (dt >= 5) add(1, "Consolidating", `top 4 hold ${(G.t4 * 100).toFixed(0)}% of sales, ${pts(dt, 0)} in 5 years: pricing power for leaders`, "tailwind at +5 pts or more");
+    if (dt <= -5) add(0, "Fragmenting", `top 4 hold ${(G.t4 * 100).toFixed(0)}% of sales, ${pts(dt, 0)} in 5 years: competition rising`, "headwind at -5 pts or less");
+  }
+  // 8 institutional buying (FIIs in India, all institutions in the US), last quarter
+  const fi = secShare(C, c => c.fq != null, c => c.fq > 0), who = k === "in" ? "FIIs" : "institutions";
+  if (fi && fi[0] / fi[1] >= 0.6) add(1, `${who} adding`, `${who} raised their holding in ${fi[0]} of ${fi[1]} companies last quarter`, "tailwind at 60%+ of companies");
+  if (fi && fi[0] / fi[1] <= 0.3) add(0, `${who} selling`, `${who} raised their holding in only ${fi[0]} of ${fi[1]} companies last quarter`, "headwind at 30% or fewer");
+  // 9 price trend: relative rotation against the index
+  const R = await api(`/api/rrg/${k}`).catch(() => null);
+  if (R && R.rows) {
+    const syms = new Set(C.map(c => c.s)), rs = R.rows.filter(r => syms.has(r.s));
+    if (rs.length >= 3) {
+      const up = rs.filter(r => r.q === "LEAD" || r.q === "IMPR").length, f = up / rs.length;
+      if (f >= 0.6) add(1, "Stocks outperforming", `${up} of ${rs.length} stocks are leading or improving against the index (weekly rotation)`, "tailwind at 60%+");
+      if (f <= 0.3) add(0, "Stocks underperforming", `only ${up} of ${rs.length} stocks are leading or improving against the index (weekly rotation)`, "headwind at 30% or fewer");
+    }
+  }
+  // 10 corporate activity: capacity, orders, launches, approvals in the last 90 days (from the filings)
+  const E = await getJSON(`api/events?market=${M}&days=180`).catch(() => null);
+  if (E && E.items) {
+    const syms = new Set(C.map(c => c.s)), since = new Date(Date.now() - 90 * 864e5).toISOString(), seen = new Set(), n = {};
+    for (const [tag, s, at] of E.items) { const key = `${tag}|${s}|${at.slice(0, 10)}`;
+      if (!syms.has(s) || at < since || seen.has(key) || !["capacity", "order", "launch", "approval", "market"].includes(tag)) continue; seen.add(key); n[tag] = (n[tag] || 0) + 1; }
+    const tot = Object.values(n).reduce((a, x) => a + x, 0);
+    if (tot >= Math.max(3, 0.3 * C.length)) add(1, "Busy with expansion and orders", ["capacity", "order", "launch", "approval", "market"].filter(t => n[t])
+      .map(t => `${n[t]} ${{ capacity: "capacity / new plant", order: "order win", launch: "launch", approval: "approval", market: "new market" }[t]}${n[t] > 1 ? "s" : ""}`).join(", ") + " in 90 days",
+      "tailwind at 3+ such filings and at least one for every three companies");
+  }
+  // 11 banks: the RBI's figures (5 years)
+  if (k === "in" && G.parent === "Banks") {
+    const D = await bankRbi().catch(() => null);
+    if (D) {
+      const last = Math.max(...D.years.map(Number)), d5 = key => secMedian(C.map(c => { const B = D.banks[c.s]; return B && B[last] && B[last - 5] && B[last][key] != null && B[last - 5][key] != null ? B[last][key] - B[last - 5][key] : null; }));
+      const g = d5("gnpa"), ca = d5("casa"), cd = d5("cod");
+      if (g != null && g <= -1) add(1, "Asset quality improving", `median gross NPA ${pts(g, 2)} over 5 years to FY${String(last).slice(2)} (RBI)`, "tailwind at -1 pt or better");
+      if (g != null && g >= 1) add(0, "Asset quality worsening", `median gross NPA ${pts(g, 2)} over 5 years to FY${String(last).slice(2)} (RBI)`, "headwind at +1 pt or worse");
+      if (ca != null && ca <= -3) add(0, "Cheap deposits shrinking", `median CASA share ${pts(ca)} over 5 years (RBI)`, "headwind at -3 pts or less");
+      if (ca != null && ca >= 3) add(1, "Cheap deposits growing", `median CASA share ${pts(ca)} over 5 years (RBI)`, "tailwind at +3 pts or more");
+      if (cd != null && cd >= 0.75) add(0, "Deposits costing more", `median cost of deposits ${pts(cd, 2)} over 5 years (RBI)`, "headwind at +0.75 pts or more");
+    }
+  }
+  const list = (xs, cls) => xs.length ? `<ul class="nl sig">${xs.map(x => `<li><b class="${cls}">${esc(x.title)}</b>: ${esc(x.val)}<div class="tiny muted">Rule: ${esc(x.rule)}</div></li>`).join("")}</ul>`
+    : `<div class="muted small">None at the moment.</div>`;
+  box.innerHTML = `<section class="box" style="margin-top:14px"><h3>Tailwinds and headwinds</h3>
+    <div class="sub">Worked out automatically from this site's data (results, ${k === "in" ? "shareholding" : "institutional holdings"}, filings, prices${k === "in" && G.parent === "Banks" ? ", the RBI's bank tables" : ""})
+      each time it updates, by the fixed rules shown. A signal that crosses neither threshold is not shown.</div>
+    <div class="grid g2"><div><h4 class="pos">Tailwinds</h4>${list(tail, "pos")}</div><div><h4 class="neg">Headwinds</h4>${list(head, "neg")}</div></div></section>`;
 }
 
 // ---- banks: the RBI's bank-by-bank figures from annual accounts (tools/rbi_banks.py -> data/bank_rbi.json), FY = year to March

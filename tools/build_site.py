@@ -17,7 +17,7 @@ import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STATIC = ["index.html", "style.css", "app.js", "lib.js", "sgc.js", "screener.js", "company.js", "portfolio.js", "news.js", "sectors.js", "sector_notes.json", "themes.json"]
+STATIC = ["index.html", "style.css", "app.js", "lib.js", "sgc.js", "screener.js", "company.js", "portfolio.js", "news.js", "sectors.js", "themes.json"]
 TIMEFRAMES = ("weekly", "daily")
 
 
