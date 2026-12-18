@@ -126,8 +126,8 @@ def load_universe():
 # ========================= yfinance (price + institutions) =========================
 def yf_quote(ticker):
     out = {"price": "", "mktcap": "", "pe": "", "pb": "", "inst_pct": "", "name": "", "sector": "", "industry": ""}
+    import yfinance as yf          # outside the try: a missing package must stop the run, not blank every company
     try:
-        import yfinance as yf
         info = yf.Ticker(ticker).get_info()
         out["price"] = info.get("currentPrice") or info.get("regularMarketPrice") or ""
         out["mktcap"] = info.get("marketCap") or ""
@@ -386,9 +386,31 @@ def main():
               "Check SEC access (SEC_USER_AGENT must hold a real contact email).")
         sys.exit(1)
     sheet = gs_open()
+    # Yahoo gives the name, sector and industry. When it returns nothing for a company (an outage or a block), keep
+    # what the sheet already had, so one bad night never blanks the classification the sector pages are built on.
+    na = lambda x: not str(x).strip() or str(x).startswith("n/a")
+    kept = 0
+    try:
+        old = sheet.worksheet(TAB_NAME).get_all_records()
+        prev = {str(r.get("Ticker")): r for r in old}
+        for i, t in enumerate(df["Ticker"]):
+            p = prev.get(str(t))
+            if not p:
+                continue
+            for c in ("Name", "Sector", "Industry"):
+                if c in df.columns and (na(df.at[i, c]) or (c == "Name" and df.at[i, c] == t)) and not na(p.get(c)) and p.get(c) != t:
+                    df.at[i, c] = p[c]; kept += 1
+    except Exception as e:
+        print(f"   (could not read the previous sheet to keep classifications: {str(e)[:80]})")
+    yahoo = sum(not na(v) for v in df.get("Price", []))
+    print(f"   Yahoo quotes for {yahoo} of {len(df)} companies; {kept} names / sectors / industries kept from the last run")
     write_tabs(sheet, df)
     n_all = int((df["ALL IMPROVING"] == "YES").sum()) if "ALL IMPROVING" in df else 0
     print(f"\n[DONE] {len(df)} tickers written. ALL IMPROVING: {n_all}")
+    if not args.limit and yahoo < 0.5 * len(df):
+        print(f"!! Yahoo answered for only {yahoo} of {len(df)} companies: prices, P/E and institutional holdings are blank "
+              "(SEC figures were written; classifications kept from the last run).")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
