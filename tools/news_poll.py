@@ -431,6 +431,8 @@ SLOTS = [  # (workflow file, IST weekdays (0 = Monday), "HH:MM" IST, why)
     ("aascans.yml", (0, 1, 2, 3, 4), "16:15", "India close (final daily bar)"),
     ("aascans.yml", (0, 1, 2, 3, 4), "18:45", "SGC 18:00 ETF scan / rotation"),
     ("aascans_r3000.yml", (1, 2, 3, 4, 5), "04:00", "US close (S&P 500 + Russell 3000)"),
+    ("aascans.yml", (5,), "09:00", "Saturday: Friday's India and US closes for every stock and ETF (user decision 20-Dec-2026)"),
+    ("aascans.yml", (5,), "10:00", "Saturday: the SGC 09:00 run (world markets, FII & macro, rotation, ETF scan)"),
     ("news_backfill.yml", (0, 1, 2, 3, 4, 5, 6), "05:45", "6-month Screener history, resumed (exits at once when complete)"),
 ]
 SLOT_INPUTS = {"news_backfill.yml": {"only": "screener", "resume": "yes"}}
