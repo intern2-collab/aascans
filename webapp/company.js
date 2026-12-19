@@ -73,7 +73,7 @@ async function companyPage(mkt, sym) {
       ["D/E", "Debt / equity"], ["Debt (Cr)", "Debt (₹ cr)"], ["Debt", "Debt"], ["OPM %", "Op. margin %"], ...own].filter(([c]) => ix[c] != null).map(([c, t]) => `<div class="kpi"><div class="tiny muted">${t}</div><div class="mid num">${show(c)}</div></div>`).join("")}</div>`
     : `<div class="note">No fundamentals for ${esc(sym)} in the screener (fund, recent listing or outside its list).</div>`}
   <div id="co-bank"></div>
-  <div class="section-title">Business notes <span class="tiny muted">from the company's own filings</span></div><div class="box" id="co-notes"><span class="muted small">Loading…</span></div>
+  <div class="section-title">About the business</div><div class="box" id="co-notes"><span class="muted small">Loading…</span></div>
   <div class="section-title">Filings & news <a class="tiny" href="#/news">all news ↗</a></div><div class="box" id="co-news"><span class="muted small">Loading…</span></div>
 
 
@@ -213,31 +213,47 @@ function wireSearch() {
 }
 
 // ------------------------------------------------------------------ business notes (tools/company_notes.py, weekly)
-const NOTE_SECTIONS = [["overview", "Business overview"], ["segments", "Business segments and revenue mix"], ["products", "Products and services"],
-  ["uses", "Applications, end markets and customers"], ["geography", "Geographic presence, distribution and exports"],
-  ["plants", "Plants, sites and facilities"], ["capacity", "Capacities and utilisation"], ["projects", "Upcoming projects, expansion and capex"],
-  ["orders", "Order book and pipeline"], ["rawmat", "Raw materials and supply chain"], ["tech", "Technology, R&D, approvals and certifications"],
-  ["position", "Market position and competition"], ["strategy", "Strategy and priorities"], ["guidance", "Management commentary and guidance"],
-  ["outlook", "Outlook"], ["history", "History and milestones"], ["people", "People and organisation"], ["risks", "Key risks"]];
-const NOTE_SRC = { AR: "Annual report", PPT: "Investor presentation", Call: "Earnings call" };
-const NOTE_DOC = { ar: "Annual report", ppt: "Investor presentation", call: "Earnings-call transcript", "10k": "Form 10-K" };
+// Shown as plain paragraphs (no headings, no source tags), 1,000-2,000 words: the first paragraphs, then "Read more".
+const NOTE_ORDER = ["overview", "segments", "products", "uses", "geography", "plants", "capacity", "projects", "orders", "rawmat",
+  "tech", "position", "strategy", "guidance", "outlook", "history", "people", "risks"];
+const NOTE_MAX = 2000, NOTE_OPEN = 2;
+function noteLine(t) {
+  t = String(t).replace(/\s+/g, " ").trim();
+  // a heading glued to the sentence: "AppleCare The Company offers", "Mac Mac ® is", "Wearables, Home and Accessories Wearables includes"
+  const m = t.match(/^((?:[A-Z][\w®™&'’-]*,? (?:and |& )?){1,6})(\S+)/);
+  if (m) {
+    const run = m[1].trim().replace(/,$/, ""), next = m[2].replace(/[^\w]/g, ""), first = run.split(/[ ,]+/)[0];
+    if (/^(The|We|Our|Its|In|During)$/.test(next) || next === first || next === run.split(/[ ,]+/).pop()) t = t.slice(m[1].length);
+  }
+  return t;
+}
 async function coNotes(mkt, sym) {
   const el = document.getElementById("co-notes");
   if (!el) return;
   let j;
   try { j = await api(`/api/note?m=${mkt}&s=${encodeURIComponent(sym)}`); }
-  catch (e) { el.innerHTML = e.locked ? lockCard(e.message, true) : `<span class="muted small">Notes unavailable.</span>`; return; }
-  if (!j || j.missing) { el.innerHTML = `<span class="muted small">No business note yet: notes are built every week from each company's latest annual report${mkt === "IN" ? ", investor presentation and earnings call" : " (Form 10-K)"}.</span>`; return; }
-  const para = list => {                                   // consecutive lines from one document make a paragraph (at most 4)
-    const out = []; let cur = [], src = null;
-    const flush = () => { if (cur.length) out.push(`<p>${cur.map(esc).join(" ")} <span class="tiny muted">[${esc(NOTE_SRC[src] || src)}]</span></p>`); };
-    list.forEach(([t, s]) => { if (s !== src || cur.length >= 4) { flush(); cur = []; src = s; } cur.push(/[.!?:;)]$/.test(t) ? t : t + "."); });
-    flush(); return out.join("");
-  };
-  const secs = NOTE_SECTIONS.filter(([k]) => j.note[k] && j.note[k].length);
-  const docs = Object.entries(j.docs || {}).map(([k, d]) => `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(NOTE_DOC[k] || k)}${d.label ? " · " + esc(d.label) : ""}</a>`).join(" · ");
-  el.innerHTML = `<div class="small muted" style="margin-bottom:8px">${(j.words || 0).toLocaleString()} words, taken from: ${docs || "the company's filings"}.
-    Every line is the company's own words, arranged by AASCANS rules (no AI); built ${esc((j.built_at || "").slice(0, 10))}.</div>
-    <div class="cnote">${secs.map(([k, t], i) => `<details ${i < 3 ? "open" : ""}><summary><b>${esc(t)}</b> <span class="tiny muted">(${j.note[k].length})</span></summary>${
-      k === "plants" || k === "capacity" ? `<ul>${j.note[k].map(([s, src]) => `<li>${esc(s)} <span class="tiny muted">[${esc(NOTE_SRC[src] || src)}]</span></li>`).join("")}</ul>` : para(j.note[k])}</details>`).join("")}</div>`;
+  catch (e) { el.innerHTML = e.locked ? lockCard(e.message, true) : `<span class="muted small">Not available right now.</span>`; return; }
+  if (!j || j.missing) { el.innerHTML = `<span class="muted small">Not written yet: this is added within a few days and refreshed when the company files a new annual report.</span>`; return; }
+  const secs = NOTE_ORDER.filter(k => j.note[k] && j.note[k].length);
+  const per = Math.max(140, Math.round(NOTE_MAX * 1.3 / Math.max(secs.length, 1)));   // every topic gets a share of the 2,000 words
+  const paras = []; let total = 0;
+  for (const k of secs) {
+    let cur = [], used = 0;
+    for (const [raw] of j.note[k]) {
+      const t = noteLine(raw);
+      if (t.length < 25 || /:$/.test(t)) continue;                  // table captions and bare lead-ins
+      const w = t.split(" ").length;
+      if (used + w > per || total + w > NOTE_MAX) break;
+      cur.push(/[.!?)]$/.test(t) ? t : t + "."); used += w; total += w;
+      if (cur.length >= 4) { paras.push(cur.join(" ")); cur = []; }
+    }
+    if (cur.length) paras.push(cur.join(" "));
+    if (total >= NOTE_MAX) break;
+  }
+  if (!paras.length) { el.innerHTML = `<span class="muted small">Not written yet.</span>`; return; }
+  const p = x => `<p>${esc(x)}</p>`;
+  el.innerHTML = `<div class="cnote">${paras.slice(0, NOTE_OPEN).map(p).join("")}${paras.length > NOTE_OPEN
+    ? `<div class="cnote-more" hidden>${paras.slice(NOTE_OPEN).map(p).join("")}</div><button class="btn small cnote-btn">Read more</button>` : ""}</div>`;
+  const b = el.querySelector(".cnote-btn");
+  if (b) b.onclick = () => { const m = el.querySelector(".cnote-more"); m.hidden = !m.hidden; b.textContent = m.hidden ? "Read more" : "Show less"; };
 }
