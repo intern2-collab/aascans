@@ -1,0 +1,60 @@
+name: Company notes (weekly)
+
+# Builds each company's business note from its own filings: India - the latest annual report, investor presentation
+# and earnings-call transcript (filed with BSE); US - the latest Form 10-K (SEC). Rules only, no AI. A note is rebuilt
+# only when the company has filed a newer document; the first run of every company takes about 2-3 days of runs, so
+# each shard stops at its time limit and the next run (daily until done, then weekly) carries on.
+on:
+  schedule:
+    - cron: "30 20 * * *"   # 02:00 IST daily: companies already checked this week are skipped in a second
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Only these symbols (comma-separated), market from 'market'"
+        default: ""
+      market:
+        description: "in, us or both"
+        default: "both"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: company-notes
+  cancel-in-progress: false
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["in 1/4", "in 2/4", "in 3/4", "in 4/4", "us 1/1"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tools
+            screeners
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pypdf
+      - name: Build notes
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          ONLY: ${{ github.event.inputs.only }}
+          WANT: ${{ github.event.inputs.market || 'both' }}
+        run: |
+          set -- ${{ matrix.part }}
+          mk=$1; shard=$2
+          if [ "$WANT" != "both" ] && [ "$WANT" != "$mk" ]; then echo "skipped: $mk"; exit 0; fi
+          if [ -n "$ONLY" ]; then
+            [ "$shard" = "1/4" ] || [ "$mk" = "us" ] || exit 0
+            python tools/company_notes.py --market "$mk" --only "$ONLY" --minutes 300
+          else
+            python tools/company_notes.py --market "$mk" --shard "$shard" --minutes 320
+          fi
