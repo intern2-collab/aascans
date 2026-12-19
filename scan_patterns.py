@@ -40,6 +40,45 @@ def _read_symbols(path: str) -> list:
     return [str(s).strip().upper() for s in df[col] if str(s).strip()]
 
 
+ETF_LISTS = (("data/etf_in.csv", "EIN", ".NS"), ("data/etf_country.csv", "ECO", ""), ("data/etf_us.csv", "EUS", ""))
+
+
+def etf_pass(tfs, fresh, a):
+    """Every ETF the site charts - Indian ETFs (the SGC ETF scan list), each country's US-listed ETF (the SGC world
+    markets list) and the main US ETFs - scanned for patterns like stocks and merged into webapp/data.json with their
+    own market tags (EIN / ECO / EUS). Every one gets a chart, pattern or not; the site lists them on their own."""
+    import json as _json
+    from ipo_momentum.site_builder import build_data
+    with open("webapp/data.json", encoding="utf-8") as f:
+        A = _json.load(f)
+    seen = set()
+    for path, tag, suffix in ETF_LISTS:
+        if not os.path.exists(path):
+            continue
+        df = pd.read_csv(path)
+        syms = [s for s in df["symbol"].astype(str).str.strip().str.upper() if s and s not in seen]
+        seen.update(syms)
+        names = dict(zip(df["symbol"].astype(str).str.upper(), df["name"].astype(str)))
+        _, emeta = build_price_panel(syms, suffix=suffix, rng=a.rng, pause=a.pause, verbose=False,
+                                     drop_partial=(tag != "EIN"), refresh=fresh,
+                                     max_age_hours=(None if fresh else a.cache_hours))
+        tmp = f"webapp/data_{tag}.tmp.json"
+        build_data(emeta, names, tmp, timeframes=tfs, market={s: tag for s in emeta})
+        with open(tmp, encoding="utf-8") as f:
+            B = _json.load(f)
+        os.remove(tmp)
+        for tf in tfs:                                     # names for the chart-only ones too
+            for r in B["charts"].get(tf, []):
+                r["company"] = names.get(r["symbol"], "")
+            A["frames"][tf] = A["frames"].get(tf, []) + B["frames"].get(tf, [])
+            A["charts"][tf] = A["charts"].get(tf, []) + B["charts"].get(tf, [])
+        print(f"  ETFs {tag}: {len(emeta)}/{len(syms)} with prices", flush=True)
+    for tf in tfs:
+        A["frames"][tf].sort(key=lambda r: (r.get("brk", 0), r.get("conf", 0)), reverse=True)
+    with open("webapp/data.json", "w", encoding="utf-8") as f:
+        _json.dump(A, f, separators=(",", ":"))
+
+
 def load_symbols(args) -> tuple[list, int]:
     """Returns (symbols, n_ipos_merged). Universe = Nifty list + the IPO set."""
     if args.symbols:
@@ -178,6 +217,7 @@ def main():
     p.add_argument("--extra-india", default="",
                    help="with --russell-only: also chart every NSE company in this list (screeners/nse_universe.csv) that "
                         "the India scan does not cover, so every company page has a price chart")
+    p.add_argument("--no-etfs", action="store_true", help="skip the ETF charts (Indian, US and country ETFs)")
     p.add_argument("--extra-us", default="",
                    help="with --russell-only: also chart every US company in this list (screeners/russell3000.csv) "
                         "outside the S&P 500 and Russell scan lists")
@@ -286,6 +326,8 @@ def main():
                 with open("webapp/data.json", "w", encoding="utf-8") as f:
                     _json.dump(A, f, separators=(",", ":"))
                 counts = {tf: len(A["frames"][tf]) for tf in tfs}
+            if not a.no_etfs:
+                etf_pass(tfs, fresh, a)
             print(f"[{dt.datetime.now():%H:%M:%S}] wrote webapp/data.json "
                   f"(AASCANS feed — {counts}, {len(us_meta)} US names)")
         except Exception as e:

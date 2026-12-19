@@ -17,7 +17,7 @@ import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STATIC = ["index.html", "style.css", "app.js", "lib.js", "sgc.js", "screener.js", "company.js", "portfolio.js", "news.js", "sectors.js", "themes.json"]
+STATIC = ["index.html", "style.css", "app.js", "lib.js", "sgc.js", "screener.js", "company.js", "portfolio.js", "news.js", "sectors.js", "world.js", "themes.json"]
 TIMEFRAMES = ("weekly", "daily")
 
 
@@ -33,15 +33,19 @@ def _write(path: Path, obj) -> int:
     return len(s.encode("utf-8"))
 
 
+ETF_MKTS = ("EIN", "ECO", "EUS")       # Indian, country and US ETFs (scan_patterns.etf_pass): their own list, every one
+
+
 def split_feeds(feeds: list[dict], out: Path) -> dict:
-    """{tf: rows} lists without chart arrays + one chart file per stock and timeframe."""
+    """{tf: rows} lists without chart arrays + one chart file per stock and timeframe. ETFs go to their own list
+    (data/scans/etf_{tf}.json) with every ETF in it, pattern or not, and stay out of the company pages."""
     meta = {"generated": [], "universe": 0, "counts": {}, "bytes": {}}
     for f in feeds:
         if f.get("generated"):
             meta["generated"].append(f["generated"])
         meta["universe"] += int(f.get("universe") or 0)
     for tf in TIMEFRAMES:
-        rows, seen = [], set()
+        rows, seen, etfs = [], set(), []
         for f in feeds:
             for r in (f.get("frames") or {}).get(tf, []):
                 mkt = r.get("mkt", "IN")
@@ -50,7 +54,7 @@ def split_feeds(feeds: list[dict], out: Path) -> dict:
                     continue
                 seen.add(fid)
                 pats = r.get("patterns") or []
-                rows.append({"s": r["symbol"], "n": r.get("company", ""), "m": mkt, "cur": r.get("cur", ""),
+                (etfs if mkt in ETF_MKTS else rows).append({"s": r["symbol"], "n": r.get("company", ""), "m": mkt, "cur": r.get("cur", ""),
                              "last": r.get("last"), "brk": r.get("brk", 0), "conf": r.get("conf", 0),
                              "level": r.get("level"), "hi52": r.get("hi52"), "f": fid,
                              "rd": r.get("rsi_d"), "ad": r.get("adx_d"), "rw": r.get("rsi_w"), "aw": r.get("adx_w"),
@@ -68,11 +72,18 @@ def split_feeds(feeds: list[dict], out: Path) -> dict:
                 seen.add(fid)
                 _write(out / "data" / "charts" / tf / f"{fid}.json",
                        {"c": r.get("candles", []), "e50": r.get("ema50", []), "e200": r.get("ema200", []), "v": r.get("vol", []), "d": []})
+                if r.get("mkt") in ETF_MKTS:
+                    etfs.append({"s": r["symbol"], "n": r.get("company", ""), "m": r["mkt"], "cur": r.get("cur", ""), "last": r.get("last"),
+                                 "brk": 0, "conf": 0, "level": None, "hi52": r.get("hi52"), "f": fid, "p": []})
+                    continue
                 plain.append({"s": r["symbol"], "m": r.get("mkt", "IN"), "f": fid, "cur": r.get("cur", ""), "last": r.get("last"), "hi52": r.get("hi52")})
         rows.sort(key=lambda x: (x["brk"], x["conf"]), reverse=True)
         meta.setdefault("_rows", {})[tf] = rows
         meta["counts"][tf] = len(rows)
         meta["bytes"][tf] = _write(out / "data" / "scans" / f"{tf}.json", rows)
+        etfs.sort(key=lambda x: (x["brk"], x["conf"]), reverse=True)
+        meta.setdefault("etfs", {})[tf] = len(etfs)
+        _write(out / "data" / "scans" / f"etf_{tf}.json", etfs)
     return meta
 
 

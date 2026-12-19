@@ -117,7 +117,7 @@ def _rows_for(meta: dict, companies: dict, tf: str, market: dict = None) -> list
             "symbol": sym,
             "company": companies.get(sym, ""),
             "mkt": mkt,                            # which index/market this belongs to
-            "cur": "$" if mkt in ("US", "US2") else "₹",  # $ for US, ₹ for India
+            "cur": "$" if mkt in ("US", "US2", "ECO", "EUS") else "₹",  # $ for US, ₹ for India
             "last": round(float(d["close"].iloc[-1]), 2),
             "brk": int(sum(1 for h in hits if h.get("status") == "breakout")),
             "conf": round(max(h["confidence"] for h in hits), 2),
@@ -156,7 +156,7 @@ def _plain_charts(meta: dict, tf: str, market: dict, skip: set) -> list:
         if len(candles) < 6:
             continue
         mkt = market.get(sym, "IN")
-        out.append({"symbol": sym, "mkt": mkt, "cur": "$" if mkt in ("US", "US2") else "₹", "last": candles[-1][4],
+        out.append({"symbol": sym, "mkt": mkt, "cur": "$" if mkt in ("US", "US2", "ECO", "EUS") else "₹", "last": candles[-1][4],
                     "hi52": hi52, "candles": candles, "ema50": ema50, "ema200": ema200, "vol": vol})
     return out
 

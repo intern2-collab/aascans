@@ -1,7 +1,8 @@
 """Copy the ETF scan and the India / US rotation data from the SGC site into build/sgc/.
 
-Only market-wide data is copied: the scan readings of each ETF (quadrant, score, stage, state) and the rotation
-tables. Nothing about the fund - holdings, weights, NAV, trades, proposals - is taken.
+Only market-wide data is copied: the scan readings of each ETF (quadrant, score, stage, state), the rotation
+tables, the world-markets block (country indices / ETFs, their rotation and fund flows) and the FII & macro series
+with the six market stress lights. Nothing about the fund - holdings, weights, NAV, trades, proposals - is taken.
 
     python tools/fetch_sgc.py            (SGC_BASE overrides the source site)
 """
@@ -51,6 +52,14 @@ def main():
         return 1
     rows = [{k: r.get(k) for k in SCAN_KEEP} for r in dash.get("scan", []) if not r.get("note")]
     save("scan.json", {"as_of": dash.get("as_of"), "built": dash.get("built"), "rows": rows})
+    if dash.get("markets") and not dash["markets"].get("error"):
+        save("world.json", {"as_of": dash.get("as_of"), "built": dash.get("built"), **dash["markets"]})
+    stress = ((dash.get("policy") or {}).get("stress") or {})
+    lights = [{k: w.get(k) for k in ("week", "light_usd", "light_yield", "light_brent", "light_fii", "light_vix", "light_breadth",
+                                       "lights_on_frac")} for w in (dash.get("weekly") or [])]
+    if dash.get("fii") or dash.get("macro"):
+        save("macro.json", {"as_of": dash.get("as_of"), "built": dash.get("built"), "fii": dash.get("fii"), "macro": dash.get("macro"),
+                            "lights": lights[-60:], "stress": {k: v for k, v in stress.items() if k != "effect"}})
     n_etf = 0
     for r in rows:
         e = get(f"api_etf_{r['symbol']}.json")

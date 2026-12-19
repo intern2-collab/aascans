@@ -41,7 +41,7 @@ let TOP = { at: 0, ids: null };
 export async function topIds({ request, env }) {
   if (TOP.ids && Date.now() - TOP.at < 300e3) return TOP.ids;
   const ids = new Set();
-  for (const tf of ["weekly", "daily"]) {
+  for (const tf of ["weekly", "daily", "etf_weekly", "etf_daily"]) {
     try { (await (await env.ASSETS.fetch(new URL(`/data/scans/${tf}.json`, request.url))).json()).slice(0, GUEST.setups).forEach(r => ids.add(r.f)); }
     catch (e) { /* no list yet */ }
   }

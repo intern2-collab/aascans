@@ -8,7 +8,7 @@
 const ROUTES = { "scans": scansPage, "etf-scan": etfScanPage, "etf": etfPage, "rotation-in": rotationInPage, "rotation-us": rotationUsPage,
   "screener-in": () => screenerPage("in"), "screener-us": () => screenerPage("us"), "co": (m, s) => companyPage(m, s),
   "portfolios": modelsPage, "my": myPage, "invite": t => invitePage(t), "admin": adminPage, "news": newsPage,
-  "sectors": (m, g) => sectorsPage(m, g), "login": loginPage };
+  "sectors": (m, g) => sectorsPage(m, g), "world": marketsPage, "flows": flowsPage, "login": loginPage };
 let META = {};
 // tabs that are for members only (the server refuses their data to guests too)
 const MEMBER_PAGES = { "etf-scan": "The ETF scan is for members. Sign in to get full access (free).",
@@ -111,7 +111,8 @@ async function scansPage() {
   <div class="statbar" id="stats"></div>
   <div class="controls">
     <span class="seg" id="tfseg"><button data-tf="weekly">Weekly</button><button data-tf="daily">Daily</button></span>
-    <select id="mkt"><option value="all">All markets</option><option value="IN">India · Nifty 750 + IPOs</option><option value="US">US · S&amp;P 500</option><option value="R3000">US · Russell 3000</option></select>
+    <select id="mkt"><option value="all">All markets</option><option value="IN">India · Nifty 750 + IPOs</option><option value="US">US · S&amp;P 500</option><option value="R3000">US · Russell 3000</option>
+      <optgroup label="ETF charts (every ETF, pattern or not)"><option value="EIN">ETFs · India</option><option value="ECO">ETFs · Countries (one per country)</option><option value="EUS">ETFs · US</option><option value="ETF">ETFs · all</option></optgroup></select>
     <select id="pat"><option value="">All patterns</option></select>
     <select id="sort"><option value="brk">Sort: breakouts</option><option value="conf">Sort: confidence</option><option value="sym">Sort: symbol</option>
       <option value="rd">Sort: RSI daily</option><option value="rw">Sort: RSI weekly</option><option value="ad">Sort: ADX daily</option><option value="aw">Sort: ADX weekly</option></select>
@@ -126,7 +127,7 @@ async function scansPage() {
   <div class="empty" id="empty" hidden>No matches for these filters.</div>`;
   $("#mkt").value = SS.mkt; $("#sort").value = SS.sort; $("#brkonly").checked = SS.brkonly; $("#q").value = SS.q;
   $("#tfseg").querySelectorAll("button").forEach(b => { b.classList.toggle("on", b.dataset.tf === SS.tf); b.onclick = () => { SS.tf = b.dataset.tf; $("#tfseg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); loadFrame(); }; });
-  $("#mkt").onchange = e => { SS.mkt = e.target.value; renderScans(); };
+  $("#mkt").onchange = e => { const was = isEtfMkt(SS.mkt); SS.mkt = e.target.value; if (was !== isEtfMkt(SS.mkt)) loadFrame(); else renderScans(); };
   $("#pat").onchange = e => { SS.pat = e.target.value; renderScans(); };
   $("#sort").onchange = e => { SS.sort = e.target.value; renderScans(); };
   $("#brkonly").onchange = e => { SS.brkonly = e.target.checked; renderScans(); };
@@ -135,16 +136,20 @@ async function scansPage() {
   await loadFrame();
 }
 let FRAME = [];
+const ETF_MKTS = ["EIN", "ECO", "EUS"];
+const isEtfMkt = m => m === "ETF" || ETF_MKTS.includes(m);
 async function loadFrame() {
-  $("#grid").innerHTML = `<div class="loading" style="grid-column:1/-1">Loading the ${SS.tf} scan…</div>`;
-  try { FRAME = await getJSON(`data/scans/${SS.tf}.json`); }
+  const etf = isEtfMkt(SS.mkt), file = `data/scans/${etf ? "etf_" : ""}${SS.tf}.json`;
+  $("#grid").innerHTML = `<div class="loading" style="grid-column:1/-1">Loading the ${SS.tf} ${etf ? "ETF charts" : "scan"}…</div>`;
+  try { FRAME = await getJSON(file); }
   catch (e) { $("#grid").innerHTML = `<div class="note warn" style="grid-column:1/-1">No ${SS.tf} scan yet (${esc(e.message)}).</div>`; return; }
   const pats = [...new Set(FRAME.flatMap(r => r.p.map(p => p[0])))].sort();
   $("#pat").innerHTML = `<option value="">All patterns</option>` + pats.map(p => `<option ${p === SS.pat ? "selected" : ""}>${esc(p)}</option>`).join("");
   if (!pats.includes(SS.pat)) SS.pat = "";
   const brk = FRAME.reduce((s, r) => s + r.brk, 0);
-  const total = LOCKED_TOTAL[`data/scans/${SS.tf}.json`];
-  $("#stats").innerHTML = total ? `Showing the first <b>${FRAME.length}</b> of <b>${total.toLocaleString()}</b> ${SS.tf} setups. <a href="#/login"><b>Sign in (free)</b></a> to see them all.`
+  const total = LOCKED_TOTAL[file];
+  $("#stats").innerHTML = total ? `Showing the first <b>${FRAME.length}</b> of <b>${total.toLocaleString()}</b> ${SS.tf} ${etf ? "ETF charts" : "setups"}. <a href="#/login"><b>Sign in (free)</b></a> to see them all.`
+    : etf ? `${SS.tf === "weekly" ? "Weekly" : "Daily"} ETF charts: <b>${FRAME.length.toLocaleString()}</b> ETFs · <b>${FRAME.filter(r => r.p.length).length}</b> with a pattern · <b class="hot">${brk.toLocaleString()}</b> breakouts. ETFs with a pattern come first; the rest show their chart only.`
     : `${SS.tf === "weekly" ? "Weekly" : "Daily"}: <b>${FRAME.length.toLocaleString()}</b> stocks with a pattern · <b class="hot">${brk.toLocaleString()}</b> breakouts · ${(META.universe || 0).toLocaleString()} scanned`;
   renderScans();
 }
@@ -154,6 +159,7 @@ function scanList() {
     if (mkt === "IN" && r.m !== "IN") return false;
     if (mkt === "US" && r.m !== "US") return false;
     if (mkt === "R3000" && !(r.m === "US" || r.m === "US2")) return false;
+    if (ETF_MKTS.includes(mkt) && r.m !== mkt) return false;
     if (q && !r.s.includes(q) && !(r.n || "").toUpperCase().includes(q)) return false;
     if (brkonly && !r.brk) return false;
     if (pat && !r.p.some(p => p[0] === pat)) return false;
@@ -181,9 +187,9 @@ function renderScans() {
 function scanCard(r) {
   const d = document.createElement("div"); d.className = "pcard"; d._row = r; d._tf = SS.tf;
   d.innerHTML = `<div class="crow"><div><span class="sym">${esc(r.s)}</span> <span class="co">${esc(r.n || "")}</span></div><span class="px">${esc(r.cur || "₹")}${r.last}</span></div>
-    <div class="chips">${r.p.map(p => `<span class="chip${p[1] ? " brk" : ""}">${p[1] ? "▲ " : ""}${esc(p[0])}</span>`).join("")}</div>
-    <canvas class="cv"></canvas><div class="conf">confidence <b>${r.conf.toFixed(2)}</b> · ${r.brk} breakout(s)</div>
-    <div class="conf">${scInd(r)}</div>`;
+    <div class="chips">${r.p.length ? "" : `<span class="chip">no pattern now · chart only</span>`}${r.p.map(p => `<span class="chip${p[1] ? " brk" : ""}">${p[1] ? "▲ " : ""}${esc(p[0])}</span>`).join("")}</div>
+    <canvas class="cv"></canvas>${r.p.length ? `<div class="conf">confidence <b>${r.conf.toFixed(2)}</b> · ${r.brk} breakout(s)</div>
+    <div class="conf">${scInd(r)}</div>` : `<div class="conf">${r.hi52 ? `52-week high <b>${esc(r.cur || "₹")}${r.hi52}</b>` : "&nbsp;"}</div>`}`;
   d.onclick = () => openScan(r, SS.tf);
   scanObs.observe(d);
   return d;
@@ -201,10 +207,10 @@ async function openScan(r, tf) {
   s.innerHTML = `<button class="btn close" onclick="closeModal()">✕ close</button><h2>${esc(r.s)} <span class="co">${esc(r.n || "")}</span></h2>
     <div class="px">${esc(r.cur || "₹")}${r.last} · ${tf} · confidence ${r.conf.toFixed(2)}${r.hi52 ? ` · 52w high ${esc(r.cur || "₹")}${r.hi52}` : ""} · ${scInd(r)}</div>
     <div class="px" id="live-px"></div>
-    <a class="btn small" href="#/co/${r.m === "IN" ? "IN" : "US"}/${encodeURIComponent(r.s)}" style="margin:8px 0;display:inline-block">Open company page: fundamentals, rotation, peers →</a>
+    ${ETF_MKTS.includes(r.m) ? "" : `<a class="btn small" href="#/co/${r.m === "IN" ? "IN" : "US"}/${encodeURIComponent(r.s)}" style="margin:8px 0;display:inline-block">Open company page: fundamentals, rotation, peers →</a>`}
     <canvas class="cv"></canvas><ul class="plist" id="plist"></ul>`;
   $("#modal").classList.add("on");
-  const ys = r.m === "IN" ? r.s + ".NS" : r.s.replace(/\./g, "-");
+  const ys = r.m === "IN" || r.m === "EIN" ? r.s + ".NS" : r.s.replace(/\./g, "-");
   liveEvery(async () => { const q = (await liveQuotes([ys]))[ys], el = $("#live-px"); if (el) el.innerHTML = liveLine(q, r.cur || "₹"); });
   track("chart", tf, `${r.m}:${r.s}`);
   let lockMsg = "";
